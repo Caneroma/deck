@@ -23,8 +23,13 @@ pub const TITLE: &str = "What should it do?";
 const LEVELS: [LevelOf; 3] = [LevelOf::Pc, LevelOf::Program, LevelOf::Mic];
 /// The tiles of "On and off": the mic and the sound.
 const ON_AND_OFF: [&str; 2] = ["Mute my mic", "Mute the sound"];
-/// The tiles of "Music and videos".
-const MUSIC: [&str; 3] = ["Play and pause", "Next song", "Previous song"];
+/// The tiles of "Music and videos": the Music tile first, over the whole width, then the keys.
+const MUSIC: [&str; 4] = [
+    results::MUSIC_TITLE,
+    "Play and pause",
+    "Next song",
+    "Previous song",
+];
 const GROUP_GAP: f32 = 16.0;
 const HEADING_HEIGHT: f32 = 20.0;
 const HEADING_BELOW: f32 = 9.0;
@@ -39,6 +44,28 @@ pub(super) fn things(titles: &[&str]) -> Vec<&'static Thing> {
         .iter()
         .filter_map(|title| results::THINGS.iter().find(|thing| thing.title == *title))
         .collect()
+}
+
+/// Whether a tile takes a line of its own, over the whole width.
+fn is_wide(thing: &Thing) -> bool {
+    thing.title == results::MUSIC_TITLE
+}
+
+/// The tiles of a group in lines of `columns`; a wide tile has a line of its own.
+fn lines<'a>(tiles: &'a [&'static Thing], columns: usize) -> Vec<&'a [&'static Thing]> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < tiles.len() {
+        let mut end = start + 1;
+        if !is_wide(tiles[start]) {
+            while end < tiles.len() && end - start < columns && !is_wide(tiles[end]) {
+                end += 1;
+            }
+        }
+        lines.push(&tiles[start..end]);
+        start = end;
+    }
+    lines
 }
 
 /// The groups of the page that have a tile: the heading, its tiles and how many
@@ -64,7 +91,14 @@ pub(super) fn groups_for(reach: Reach) -> Vec<(&'static str, Vec<&'static Thing>
 }
 
 /// Shows the page in `ask`, above `foot`. Returns the step of a press on a tile.
-pub fn show(ui: &mut Ui, ask: Rect, foot: Rect, change: Option<&Change>) -> Step {
+/// `here` is the Music tile the open deck has already, if it has one.
+pub fn show(
+    ui: &mut Ui,
+    ask: Rect,
+    foot: Rect,
+    change: Option<&Change>,
+    here: Option<&str>,
+) -> Step {
     let title = parts::title(ui, ask, TITLE);
     let body = Rect::from_min_max(
         pos2(ask.left(), ask.top() + title + GROUP_GAP),
@@ -80,7 +114,7 @@ pub fn show(ui: &mut Ui, ask: Rect, foot: Rect, change: Option<&Change>) -> Step
                 ui.allocate_exact_size(vec2(ui.available_width(), HEADING_HEIGHT), Sense::hover());
             parts::heading(ui.painter(), at.left_top(), heading);
             ui.add_space(HEADING_BELOW);
-            if let Some(pressed) = tiles_of(ui, &tiles, columns, change) {
+            if let Some(pressed) = tiles_of(ui, &tiles, columns, change, here) {
                 step = pressed;
             }
         }
@@ -95,20 +129,22 @@ fn tiles_of(
     tiles: &[&'static Thing],
     columns: usize,
     change: Option<&Change>,
+    here: Option<&str>,
 ) -> Option<Step> {
     let painter = ui.painter().clone();
     let mic = reach::now().mic;
-    let width = (ui.available_width() - TILE_GAP * (columns as f32 - 1.0)) / columns as f32;
     let mut pressed = None;
-    for line in tiles.chunks(columns) {
+    for line in lines(tiles, columns) {
+        let across = if is_wide(line[0]) { 1 } else { columns };
+        let width = (ui.available_width() - TILE_GAP * (across as f32 - 1.0)) / across as f32;
         let height = line
             .iter()
-            .map(|thing| parts::tile_height(&painter, &label(thing, mic), width))
+            .map(|thing| parts::tile_height(&painter, &label(thing, mic, here), width))
             .fold(TILE_HEIGHT, f32::max);
-        let cells = row(ui, columns, height, TILE_GAP);
+        let cells = row(ui, across, height, TILE_GAP);
         for (thing, cell) in line.iter().zip(cells) {
             let id = Id::NULL.with(("way-sound", thing.title));
-            let mut words = label(thing, mic);
+            let mut words = label(thing, mic, here);
             words.key = change.and_then(|change| {
                 change::now_of(&results::thing_found(thing), Some(change)).then_some("Now")
             });
@@ -121,7 +157,7 @@ fn tiles_of(
                 thing.colour,
                 None,
             ) {
-                pressed = Some(what::take(&results::thing_found(thing)));
+                pressed = Some(what::take_at(&results::thing_found(thing), here));
             }
         }
         ui.add_space(TILE_GAP);
@@ -130,10 +166,14 @@ fn tiles_of(
 }
 
 /// The words of a tile: its title and the line under it, as the page shows them.
-fn label(thing: &Thing, mic: bool) -> Label<'static> {
+fn label(thing: &Thing, mic: bool, here: Option<&str>) -> Label<'static> {
     Label {
         title: thing.title,
-        line: line_of(thing.title, mic),
+        line: if thing.title == results::MUSIC_TITLE && here.is_some() {
+            Some(results::ALREADY_LINE)
+        } else {
+            line_of(thing.title, mic)
+        },
         key: None,
     }
 }
@@ -147,6 +187,7 @@ fn line_of(title: &str, mic: bool) -> Option<&'static str> {
         "Mute my mic" if mic => Some("Everywhere, or only in one program"),
         "Mute my mic" | "Mute the sound" => Some("The button shows if it is on"),
         "Play and pause" => Some("Music and videos"),
+        results::MUSIC_TITLE => Some("What is playing, with its buttons"),
         title if title == few_pick::TILE => Some(few_pick::TILE_LINE),
         _ => LEVELS
             .iter()
@@ -226,7 +267,12 @@ mod tests {
         );
         assert_eq!(
             titles_under(&groups, "Music and videos"),
-            ["Play and pause", "Next song", "Previous song"]
+            [
+                "Music on your deck",
+                "Play and pause",
+                "Next song",
+                "Previous song"
+            ]
         );
         assert_eq!(groups[0].2, 2);
         assert_eq!(groups[1].2, 2);
@@ -265,6 +311,14 @@ mod tests {
             keys: false,
             few: false,
         }
+    }
+
+    /// The Music tile is one line of its own, and the keys follow it in lines of three.
+    #[test]
+    fn the_music_tile_is_a_line_of_its_own_before_the_keys() {
+        let tiles = things(&MUSIC);
+        let split: Vec<usize> = lines(&tiles, 3).iter().map(|line| line.len()).collect();
+        assert_eq!(split, [1, 3]);
     }
 
     #[test]

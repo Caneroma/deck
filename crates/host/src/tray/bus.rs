@@ -5,6 +5,7 @@
 //! or the app says something.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -19,9 +20,10 @@ use zbus::message::{Header, Type as MessageType};
 use zbus::{Connection, Message, MessageStream, ObjectPath, Structure, Variant};
 
 use super::icon::{self, Pixmap};
-use super::menu::{self, Row};
+use super::menu::{self, Device, Menu, Row};
 use super::raise::{self, Windows};
 use super::{APP_NAME, Config, Signal, Start, bus_name};
+use crate::connections::scripts::{NO_ANSWER_LINE, NOT_RUNNING_LINE, TAKEN_LINE};
 use crate::media::MediaError;
 use crate::media::kwin::{KWIN_SERVICE, KWinBus, window_uuid};
 use crate::media::linux::ZbusPlayerBus;
@@ -38,6 +40,7 @@ const DBUS_PATH: &str = "/org/freedesktop/DBus";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const TITLE: &str = "DrawerDeck";
 const MESSAGE_TITLE: &str = "DrawerDeck is still running";
+const ALERT: &str = "Alert";
 const MESSAGE_LINE: &str = "You find it beside the clock.";
 
 /// The longest one call on the bus is waited for.
@@ -48,8 +51,11 @@ const CLOSING_TRIES: u32 = 25;
 
 /// What the app and the thread's own tasks ask of the thread.
 enum Command {
-    Devices(usize),
+    /// The devices with a connection open, as (id, name).
+    Devices(Vec<Device>),
     Notify(SyncSender<bool>),
+    /// The system's message with these words, sent and not waited for.
+    Show(String, String),
     Raise,
     Release(SyncSender<()>),
     Claim,
@@ -64,6 +70,22 @@ struct Shared {
     closing: AtomicBool,
 }
 
+/// Sends the system's messages through the icon's connection. Clones of it are
+/// kept by whoever tells the person something; it sends nothing once the icon is gone.
+#[derive(Clone)]
+pub struct Messenger {
+    commands: UnboundedSender<Command>,
+}
+
+impl Messenger {
+    /// Shows the system's message with `title` and `line`. Returns at once.
+    pub fn show(&self, title: &str, line: &str) {
+        let _ = self
+            .commands
+            .send(Command::Show(title.to_string(), line.to_string()));
+    }
+}
+
 /// The running icon. Dropping it takes the icon away and gives the name back.
 pub struct Tray {
     commands: UnboundedSender<Command>,
@@ -72,14 +94,28 @@ pub struct Tray {
 }
 
 impl Tray {
+    /// A way to show the system's messages through this icon's connection.
+    pub fn messenger(&self) -> Messenger {
+        Messenger {
+            commands: self.commands.clone(),
+        }
+    }
+
     /// Whether the icon stands beside the clock now.
     pub fn available(&self) -> bool {
         self.shared.available.load(Ordering::SeqCst)
     }
 
-    /// The number of devices with a connection open, for the menu's first row.
-    pub fn set_devices(&self, count: usize) {
-        let _ = self.commands.send(Command::Devices(count));
+    /// The devices with a connection open, as (id, name): the menu's first row counts them and lists them.
+    pub fn set_devices(&self, devices: &[(String, String)]) {
+        let devices = devices
+            .iter()
+            .map(|(id, name)| Device {
+                id: id.clone(),
+                name: name.clone(),
+            })
+            .collect();
+        let _ = self.commands.send(Command::Devices(devices));
     }
 
     /// Shows the system's message that the app is still running. False when
@@ -225,7 +261,7 @@ struct Service {
     name: String,
     item_name: String,
     icons: Vec<Pixmap>,
-    devices: usize,
+    menu: Menu,
     revision: u32,
     /// The number of the last question to the watcher; older answers are dropped.
     asked: u64,
@@ -289,7 +325,7 @@ async fn run(
         name,
         item_name,
         icons: icon::pixmaps(&config.icon_rgba, config.icon_side),
-        devices: 0,
+        menu: Menu::default(),
         revision: 1,
         asked: 0,
         commands,
@@ -311,8 +347,9 @@ async fn run(
                 }
             },
             command = command_rx.recv() => match command {
-                Some(Command::Devices(count)) => service.set_devices(count).await,
+                Some(Command::Devices(devices)) => service.set_devices(devices).await,
                 Some(Command::Notify(reply)) => service.notify(reply),
+                Some(Command::Show(title, line)) => service.show(title, line, None),
                 Some(Command::Raise) => service.raise_window(),
                 Some(Command::Release(reply)) => {
                     let _ = bounded(service.connection.release_name(service.name.as_str())).await;
@@ -332,6 +369,61 @@ async fn run(
                 Some(Command::Stop) | None => break,
             },
         }
+    }
+}
+
+/// Sends the words of a script's alert to the running app with this data folder, and
+/// waits for its answer: whether it was taken, and the line to say. Nothing starts: when
+/// no app holds the name, the answer is that it is not running.
+pub fn send_script_alert(data_dir: &Path, words: &str) -> Result<(bool, String), String> {
+    let name = bus_name(data_dir);
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return Err(NO_ANSWER_LINE.to_string());
+    };
+    runtime.block_on(async {
+        let connection = bounded(Connection::session())
+            .await
+            .map_err(|_| NO_ANSWER_LINE.to_string())?;
+        let answer = bounded(async {
+            connection
+                .call_method(
+                    Some(name.as_str()),
+                    APP_PATH,
+                    Some(APP_NAME),
+                    ALERT,
+                    &(words,),
+                )
+                .await?
+                .body()
+                .deserialize::<(bool, String)>()
+        })
+        .await;
+        answer.map_err(|error| {
+            if is_no_owner(&error) {
+                NOT_RUNNING_LINE.to_string()
+            } else {
+                NO_ANSWER_LINE.to_string()
+            }
+        })
+    })
+}
+
+/// Whether a call failed because no program holds the name on the bus.
+fn is_no_owner(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(name, _, _) => matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+        ),
+        zbus::Error::FDO(error) => matches!(
+            error.as_ref(),
+            zbus::fdo::Error::ServiceUnknown(_) | zbus::fdo::Error::NameHasNoOwner(_)
+        ),
+        _ => false,
     }
 }
 
@@ -419,6 +511,16 @@ impl Service {
     }
 
     fn notify(&self, reply: SyncSender<bool>) {
+        self.show(
+            MESSAGE_TITLE.to_string(),
+            MESSAGE_LINE.to_string(),
+            Some(reply),
+        );
+    }
+
+    /// Sends a message to the session's notifications. The words are never logged; `reply`, when
+    /// given, is told whether the message was taken.
+    fn show(&self, title: String, line: String, reply: Option<SyncSender<bool>>) {
         let connection = self.connection.clone();
         tokio::spawn(async move {
             let hints = HashMap::from([("desktop-entry", Variant::from("deck-host"))]);
@@ -432,8 +534,8 @@ impl Service {
                     TITLE,
                     0u32,
                     "deck-host",
-                    MESSAGE_TITLE,
-                    MESSAGE_LINE,
+                    title.as_str(),
+                    line.as_str(),
                     &actions[..],
                     hints,
                     -1i32,
@@ -443,28 +545,42 @@ impl Service {
             if let Err(error) = &sent {
                 tracing::debug!(%error, "the message was not shown");
             }
-            let _ = reply.send(sent.is_ok());
+            if let Some(reply) = reply {
+                let _ = reply.send(sent.is_ok());
+            }
         });
     }
 
-    async fn set_devices(&mut self, count: usize) {
-        if count == self.devices {
+    /// The menu changed: the panel is told the layout is new, and the words of the rows that stand.
+    /// The menu changed: each list whose rows changed is announced, so that a list the panel has opened is fetched
+    /// again, and the words of the rows that stand are sent.
+    async fn set_devices(&mut self, devices: Vec<Device>) {
+        if !self.menu.set_devices(&devices) {
             return;
         }
-        self.devices = count;
         self.revision += 1;
-        let changed = vec![(menu::DEVICES, row_properties(menu::DEVICES, count))];
+        let changed: Vec<(i32, Properties)> = self
+            .menu
+            .ids()
+            .into_iter()
+            .filter(|&id| self.menu.row(id).is_some())
+            .map(|id| (id, row_properties(id, &self.menu)))
+            .collect();
         let removed: Vec<(i32, Vec<&str>)> = Vec::new();
-        let layout = self
-            .connection
-            .emit_signal(
-                None::<&str>,
-                MENU_PATH,
-                MENU_IFACE,
-                "LayoutUpdated",
-                &(self.revision, menu::ROOT),
-            )
-            .await;
+        let mut sent = Ok(());
+        for parent in self.menu.layouts_to_announce() {
+            let layout = self
+                .connection
+                .emit_signal(
+                    None::<&str>,
+                    MENU_PATH,
+                    MENU_IFACE,
+                    "LayoutUpdated",
+                    &(self.revision, parent),
+                )
+                .await;
+            sent = sent.and(layout);
+        }
         let rows = self
             .connection
             .emit_signal(
@@ -475,7 +591,7 @@ impl Service {
                 &(changed, removed),
             )
             .await;
-        if let Err(error) = layout.and(rows) {
+        if let Err(error) = sent.and(rows) {
             tracing::debug!(%error, "the menu's change was not sent");
         }
     }
@@ -567,6 +683,15 @@ impl Service {
                 }
                 bus.reply(header, &(open,)).await
             }
+            (APP_PATH, APP_NAME, ALERT) => {
+                let (words,): (String,) = body.deserialize()?;
+                // The words are never logged, nor put in an error text.
+                let answer = match crate::alerts::service::script_alert(&words) {
+                    Ok(()) => (true, TAKEN_LINE.to_string()),
+                    Err(line) => (false, line.to_string()),
+                };
+                bus.reply(header, &answer).await
+            }
             (ITEM_PATH, ITEM_IFACE, "Activate" | "SecondaryActivate") => {
                 (self.on_signal)(Signal::Open);
                 bus.reply(header, &()).await
@@ -582,21 +707,17 @@ impl Service {
             }
             (MENU_PATH, MENU_IFACE, "GetGroupProperties") => {
                 let (ids, _): (Vec<i32>, Vec<String>) = body.deserialize()?;
-                let ids = if ids.is_empty() {
-                    std::iter::once(menu::ROOT).chain(menu::ROWS).collect()
-                } else {
-                    ids
-                };
+                let ids = if ids.is_empty() { self.menu.ids() } else { ids };
                 let rows: Vec<(i32, Properties)> = ids
                     .into_iter()
-                    .filter(|&id| id == menu::ROOT || menu::row(id, 0).is_some())
-                    .map(|id| (id, row_properties(id, self.devices)))
+                    .filter(|&id| id == menu::ROOT || self.menu.row(id).is_some())
+                    .map(|id| (id, row_properties(id, &self.menu)))
                     .collect();
                 bus.reply(header, &(rows,)).await
             }
             (MENU_PATH, MENU_IFACE, "GetProperty") => {
                 let (id, name): (i32, String) = body.deserialize()?;
-                let value = row_properties(id, self.devices)
+                let value = row_properties(id, &self.menu)
                     .remove(name.as_str())
                     .ok_or_else(|| zbus::Error::Failure("no such property".into()))?;
                 bus.reply(header, &(value,)).await
@@ -634,7 +755,7 @@ impl Service {
 
     fn event(&self, id: i32, event: &str) {
         if event == "clicked"
-            && let Some(signal) = menu::clicked(id)
+            && let Some(signal) = self.menu.clicked(id)
         {
             (self.on_signal)(signal);
         }
@@ -642,15 +763,26 @@ impl Service {
 
     /// The row `parent` with `depth` levels below it (all when negative).
     fn layout(&self, parent: i32, depth: i32) -> zbus::Result<(i32, Properties, Vec<Structured>)> {
-        let mut children = Vec::new();
-        if parent == menu::ROOT && depth != 0 {
-            for id in menu::ROWS {
-                let below: Vec<Structured> = Vec::new();
-                let row = Structure::from((id, row_properties(id, self.devices), below));
-                children.push(Variant::from(row));
-            }
+        Ok((
+            parent,
+            row_properties(parent, &self.menu),
+            self.children_of(parent, depth),
+        ))
+    }
+
+    fn children_of(&self, parent: i32, depth: i32) -> Vec<Structured> {
+        if depth == 0 {
+            return Vec::new();
         }
-        Ok((parent, row_properties(parent, self.devices), children))
+        let below_depth = if depth < 0 { depth } else { depth - 1 };
+        self.menu
+            .children(parent)
+            .into_iter()
+            .map(|id| {
+                let below = self.children_of(id, below_depth);
+                Variant::from(Structure::from((id, row_properties(id, &self.menu), below)))
+            })
+            .collect()
     }
 
     /// The properties of the icon or of the menu.
@@ -734,19 +866,22 @@ type Properties = HashMap<&'static str, Variant<'static>>;
 type Structured = Variant<'static>;
 
 /// What a panel needs to know to draw the row `id`.
-fn row_properties(id: i32, devices: usize) -> Properties {
+fn row_properties(id: i32, menu: &Menu) -> Properties {
     let mut all: Properties = HashMap::new();
-    match menu::row(id, devices) {
-        Some(Row::Said(words)) => {
-            all.insert("label", Variant::from(words));
-            all.insert("enabled", Variant::from(false));
-        }
-        Some(Row::Line) => {
-            all.insert("type", Variant::from("separator"));
-        }
-        Some(Row::Action(words)) => {
-            all.insert("label", Variant::from(words));
-            all.insert("enabled", Variant::from(true));
+    match menu.row(id) {
+        Some(row) => {
+            match row {
+                Row::Said(_) => all.insert("enabled", Variant::from(false)),
+                Row::Submenu(_) => {
+                    all.insert("children-display", Variant::from("submenu"));
+                    all.insert("enabled", Variant::from(true))
+                }
+                Row::Line => all.insert("type", Variant::from("separator")),
+                Row::Action(_) => all.insert("enabled", Variant::from(true)),
+            };
+            if !matches!(row, Row::Line) {
+                all.insert("label", Variant::from(menu::bus_label(&row)));
+            }
         }
         None if id == menu::ROOT => {
             all.insert("children-display", Variant::from("submenu"));
@@ -794,6 +929,7 @@ fn introspection(path: &str) -> String {
         APP_PATH => {
             r#"<interface name="io.github.caneroma.DrawerDeck">
 <method name="Open"><arg type="b" direction="out"/></method>
+<method name="Alert"><arg type="s" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
 </interface>"#
         }
         _ => "",

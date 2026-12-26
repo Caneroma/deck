@@ -6,16 +6,18 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use deck_protocol::{
-    Ack, Chat, ChatList, Envelope, Event, HostConfig, InputEvent, MacroIcon, MacroList,
-    MacroRunAck, PingRequest, Pong, ProtocolError, Request, Response, Scope, Stream,
-    SystemPowerResult, SystemSnapshot, UnwatchRequest, UsageSnapshot, WatchRequest, envelope,
-    event, request, response,
+    Ack, Alert, AlertList, Chat, ChatList, Envelope, Event, HostConfig, InputEvent, MacroIcon,
+    MacroList, MacroRunAck, PingRequest, Pong, ProtocolError, Request, Response, Scope,
+    SetTimerRequest, Stream, SystemPowerResult, SystemSnapshot, Timer, TimerList, TimerState,
+    UnwatchRequest, UsageSnapshot, WatchRequest, envelope, event, request, response,
 };
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::alerts::book::Alert as ShownAlert;
+use crate::alerts::service::{AlertService, AlertWatch, Rights};
 use crate::chats::{ChatService, ChatView, ChatWatch};
 use crate::input::{HoldTimes, Holding, InputController};
 use crate::layout::LayoutStore;
@@ -28,6 +30,8 @@ use crate::media::{MediaCommand, MediaError, MediaService, MediaSnapshotData};
 use crate::power::{PowerAction, PowerBackend, PowerError};
 use crate::server::encode_message;
 use crate::system::SystemService;
+use crate::timers::service::TimerError;
+use crate::timers::{Phase, TimerService, View};
 use crate::usage::{UsageError, UsageService, WatcherGuard};
 
 /// How long each step of ending the chats stream may take: the forwarder to end
@@ -56,6 +60,8 @@ pub struct RouterServices {
     pub power: Arc<dyn PowerBackend>,
     pub levels: LevelService,
     pub chats: ChatService,
+    pub timers: TimerService,
+    pub alerts: AlertService,
 }
 
 /// Numbers the connections, so that the key presses one connection turned are
@@ -78,6 +84,12 @@ pub struct Router {
     power: Arc<dyn PowerBackend>,
     levels: LevelService,
     chats: ChatService,
+    timers: TimerService,
+    alerts: AlertService,
+    /// Held while this connection watches the alerts: the chats are read while one with the right does.
+    alerts_watch: Option<AlertWatch>,
+    /// The id of the paired device this connection belongs to: its connections' lists are checked by it.
+    device: String,
     /// The task that forwards the chats while they are watched.
     chats_task: Option<tokio::task::JoinHandle<()>>,
     /// This connection, for the key presses it turns.
@@ -89,6 +101,8 @@ pub struct Router {
     usage_watch: Option<WatcherGuard>,
     /// Held while this connection watches media; dropping it releases the count.
     media_watch: Option<WatcherGuard>,
+    /// Held while this connection watches the system; dropping it releases the count.
+    system_watch: Option<WatcherGuard>,
     /// Held while this connection watches the buttons: their states are read
     /// only while somebody does.
     macros_watch: Option<WatcherGuard>,
@@ -110,6 +124,10 @@ impl Router {
             power: services.power,
             levels: services.levels,
             chats: services.chats,
+            timers: services.timers,
+            alerts: services.alerts,
+            alerts_watch: None,
+            device: String::new(),
             chats_task: None,
             connection: NEXT_CONNECTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             scopes,
@@ -117,6 +135,7 @@ impl Router {
             watches: HashMap::new(),
             usage_watch: None,
             media_watch: None,
+            system_watch: None,
             macros_watch: None,
             media_limiter: ControlRateLimiter::new(),
         }
@@ -143,6 +162,12 @@ impl Router {
     /// Lets keys go after `times` instead of the usual ones.
     pub fn with_hold_times(mut self, times: HoldTimes) -> Self {
         self.hold_times = times;
+        self
+    }
+
+    /// The paired device this connection belongs to.
+    pub fn with_device(mut self, device: &str) -> Self {
+        self.device = device.to_string();
         self
     }
 
@@ -229,12 +254,22 @@ impl Router {
                     .macros
                     .definition(&run.macro_id)
                     .map(|definition| definition.kind)
-                    .filter(|kind| matches!(kind, MacroKind::Level | MacroKind::Few))
+                    .filter(|kind| {
+                        matches!(
+                            kind,
+                            MacroKind::Level
+                                | MacroKind::Few
+                                | MacroKind::Music
+                                | MacroKind::Limits
+                                | MacroKind::Timer
+                        )
+                    })
                 {
-                    let words = if kind == MacroKind::Few {
-                        "An output is chosen, not run"
-                    } else {
-                        "A level is turned, not run"
+                    let words = match kind {
+                        MacroKind::Few => "An output is chosen, not run",
+                        MacroKind::Music | MacroKind::Limits => "A tile shows, it is not run",
+                        MacroKind::Timer => "A timer is set on its tile, not run",
+                        _ => "A level is turned, not run",
                     };
                     return self
                         .send_error(id, ErrorSpec::invalid_argument(words))
@@ -319,6 +354,26 @@ impl Router {
                     .turn(self.connection, &macro_id, &spec, turn.steps)
                     .await;
                 self.answer_level(id, answer).await
+            }
+            request::Body::ClearAlerts(clear) => {
+                self.alerts
+                    .clear(&clear.ids, &self.device, self.alert_rights());
+                self.send_ack(id).await
+            }
+            request::Body::SetTimer(set) => {
+                if !self.require_scope(id, Scope::MacrosRun).await? {
+                    return Ok(());
+                }
+                self.set_timer(id, set).await
+            }
+            request::Body::StopTimer(stop) => {
+                if !self.require_scope(id, Scope::MacrosRun).await? {
+                    return Ok(());
+                }
+                match self.timers.stop(&stop.macro_id) {
+                    Ok(()) => self.send_ack(id).await,
+                    Err(error) => self.send_error(id, timer_error_spec(error)).await,
+                }
             }
             request::Body::Choose(choose) => {
                 if !self.require_scope(id, Scope::MacrosRun).await? {
@@ -520,6 +575,10 @@ impl Router {
                 tokio::spawn(forward_usage(rx, cancel_rx, out_tx));
             }
             Stream::System => {
+                // Take the new guard before the old one goes, so a repeat Watch
+                // never lets the count fall to zero.
+                let guard = self.system.watcher_guard();
+                self.system_watch = Some(guard);
                 let rx = self.system.subscribe();
                 tokio::spawn(forward_system(rx, cancel_rx, out_tx));
             }
@@ -543,6 +602,30 @@ impl Router {
             Stream::Chats => {
                 let watch = self.chats.watch();
                 self.chats_task = Some(tokio::spawn(forward_chats(watch, cancel_rx, out_tx)));
+            }
+            Stream::Alerts => {
+                // The new watch counts before the old one is let go, so a repeat Watch counts once.
+                let watch = self.alerts.watch(&self.device, self.alert_rights());
+                let changes = watch.changes.clone();
+                let rights = watch.rights;
+                self.alerts_watch = Some(watch);
+                tokio::spawn(forward_alerts(
+                    self.alerts.clone(),
+                    self.device.clone(),
+                    rights,
+                    changes,
+                    cancel_rx,
+                    out_tx,
+                ));
+            }
+            Stream::Timers => {
+                let changes = self.timers.subscribe();
+                tokio::spawn(forward_timers(
+                    self.timers.clone(),
+                    changes,
+                    cancel_rx,
+                    out_tx,
+                ));
             }
             Stream::Unspecified => {}
         }
@@ -593,8 +676,14 @@ impl Router {
         if stream == Stream::Media {
             self.media_watch = None;
         }
+        if stream == Stream::System {
+            self.system_watch = None;
+        }
         if stream == Stream::Macros {
             self.macros_watch = None;
+        }
+        if stream == Stream::Alerts {
+            self.alerts_watch = None;
         }
         self.send_ack(id).await
     }
@@ -678,6 +767,14 @@ impl Router {
         }
     }
 
+    async fn set_timer(&mut self, id: u64, set: SetTimerRequest) -> Result<(), RouterError> {
+        let length = std::time::Duration::from_millis(set.length_ms);
+        match self.timers.set(&set.macro_id, &set.name, length) {
+            Ok(()) => self.send_ack(id).await,
+            Err(error) => self.send_error(id, timer_error_spec(error)).await,
+        }
+    }
+
     /// The button of one of a few `macro_id`, or the error that is sent for the
     /// request: not found, or not one of a few. None when the error was sent.
     async fn few_button(
@@ -729,6 +826,14 @@ impl Router {
 
     fn has_scope(&self, scope: Scope) -> bool {
         self.scopes.contains(&(scope as i32))
+    }
+
+    /// What this connection may see of the alerts.
+    fn alert_rights(&self) -> Rights {
+        Rights {
+            chats: self.has_scope(Scope::ChatsRead),
+            buttons: self.has_scope(Scope::MacrosRead),
+        }
     }
 
     fn has_any_scope(&self) -> bool {
@@ -992,6 +1097,8 @@ fn parse_stream(number: i32) -> Option<Stream> {
         Ok(Stream::Media) => Some(Stream::Media),
         Ok(Stream::Config) => Some(Stream::Config),
         Ok(Stream::Chats) => Some(Stream::Chats),
+        Ok(Stream::Timers) => Some(Stream::Timers),
+        Ok(Stream::Alerts) => Some(Stream::Alerts),
         _ => None,
     }
 }
@@ -1005,6 +1112,9 @@ fn scope_for_stream(stream: Stream) -> Option<Scope> {
         Stream::Media => Some(Scope::SystemRead),
         Stream::Config => None,
         Stream::Chats => Some(Scope::ChatsRead),
+        Stream::Timers => Some(Scope::MacrosRead),
+        // Every device may watch: the list it gets is what its rights allow.
+        Stream::Alerts => None,
         Stream::Unspecified => Some(Scope::Unspecified),
     }
 }
@@ -1200,6 +1310,117 @@ fn with_level_states(catalog: &MacroList, readings: &[deck_protocol::MacroState]
             .cloned(),
     );
     list
+}
+
+/// Sends the alerts this device may see, as they are now, and again each time they change.
+async fn forward_alerts(
+    alerts: AlertService,
+    device: String,
+    rights: Rights,
+    mut changes: watch::Receiver<u64>,
+    mut cancel: oneshot::Receiver<()>,
+    out_tx: mpsc::Sender<Message>,
+) {
+    // The list is sent when what this device sees changes, not at each change of the PC's list.
+    let mut sent: Option<Vec<ShownAlert>> = None;
+    loop {
+        changes.borrow_and_update();
+        let current = alerts.visible(&device, rights);
+        if sent.as_ref() != Some(&current) {
+            let list = alert_list(&current);
+            if send_event(&out_tx, event::Body::AlertList(list))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            sent = Some(current);
+        }
+        tokio::select! {
+            biased;
+            _ = &mut cancel => return,
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// The alerts as a device gets them: the fields of an alert and nothing more.
+fn alert_list(alerts: &[ShownAlert]) -> AlertList {
+    AlertList {
+        alerts: alerts
+            .iter()
+            .map(|alert| Alert {
+                id: alert.id,
+                source: alert.source.clone(),
+                what: alert.what.word().to_string(),
+                name: alert.name.clone(),
+                needs_you: alert.needs_you(),
+                since_ms: alert.since_ms,
+            })
+            .collect(),
+    }
+}
+
+/// Sends the timers as they are now, and again each time they change. The time left is
+/// counted when each list is sent, so nothing is sent each second.
+async fn forward_timers(
+    timers: TimerService,
+    mut changes: watch::Receiver<u64>,
+    mut cancel: oneshot::Receiver<()>,
+    out_tx: mpsc::Sender<Message>,
+) {
+    loop {
+        changes.borrow_and_update();
+        let list = event::Body::TimerList(timer_list(&timers.views()));
+        if send_event(&out_tx, list).await.is_err() {
+            return;
+        }
+        tokio::select! {
+            biased;
+            _ = &mut cancel => return,
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// The timers as a device gets them: the fields of a timer and nothing more.
+fn timer_list(views: &[View]) -> TimerList {
+    TimerList {
+        timers: views
+            .iter()
+            .map(|view| Timer {
+                macro_id: view.id.clone(),
+                name: view.name.clone(),
+                state: match view.phase {
+                    Phase::Resting => TimerState::Resting,
+                    Phase::Running => TimerState::Running,
+                    Phase::Up => TimerState::Up,
+                } as i32,
+                length_ms: millis(view.length),
+                left_ms: millis(view.left),
+            })
+            .collect(),
+    }
+}
+
+fn millis(duration: std::time::Duration) -> u64 {
+    duration.as_millis().min(u64::MAX as u128) as u64
+}
+
+fn timer_error_spec(error: TimerError) -> ErrorSpec {
+    match error {
+        TimerError::NotFound => not_found_spec(),
+        TimerError::NotATimer => ErrorSpec::invalid_argument("Not a timer tile"),
+        TimerError::Length => ErrorSpec::invalid_argument("A timer runs from 1 second to 24 hours"),
+    }
 }
 
 /// Sends the AI chats each time the list changes, starting with the list as it is

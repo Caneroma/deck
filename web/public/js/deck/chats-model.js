@@ -6,7 +6,7 @@
 
 export const MAX_CHATS = 30;
 const MIN = 60_000, HOUR = 3_600_000;
-const SIDE_KEYS = 2;          // the other side of the strip shows two chats; the rest is counted for the PC button
+const SIDE_KEYS = 2;          // the tablet's column shows two chats when there are more than three; the rest is counted
 const COLUMN_KEYS = 3;        // the tablet's column shows three; from four on, two and the count of the rest
 const BUZZ_NEEDS = 200;       // a chat that starts to ask
 const BUZZ_DONE = 40;         // a chat that is done
@@ -108,23 +108,6 @@ export function nextTextChangeMs(list, pcNow) {
     if (best === null || wait < best) best = wait;
   }
   return best;
-}
-
-/** The strip's chat side: the first chat leads, the others wait on the other side. */
-export function stripOf(views) {
-  if (!views.length) return { shown: false, first: null, others: [] };
-  return { shown: true, first: views[0], others: views.slice(1) };
-}
-
-/** Which side of the strip is up: 0 the readings and the lead chat, 1 the others. One chat, or none, has only side 0. */
-export function faceOf(face, count) {
-  return count >= 2 && face === 1 ? 1 : 0;
-}
-
-/** The other side: up to two of the other chats, and how many are left for the PC button. */
-export function sideBOf(others) {
-  const keys = others.slice(0, SIDE_KEYS);
-  return { keys, rest: others.length - keys.length };
 }
 
 /** The tablet's column: up to three chats; from four on, two and the count of the rest. */

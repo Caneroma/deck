@@ -3,8 +3,12 @@
 
 It owns org.kde.StatusNotifierWatcher and org.freedesktop.Notifications on the
 session bus named by DBUS_SESSION_BUS_ADDRESS, starts the app, reads the icon
-and its menu as a panel does, clicks in the menu, takes the tray away and brings
-it back, and checks each time whether a window is on the screen.
+and its menu the way KDE reads it (see Importer), clicks in the menu, takes the
+tray away and brings it back, and checks each time whether a window is on the
+screen.
+
+The app starts with no device. The pretended devices come and go while it runs:
+the count in FAKE_DEVICES is read again by the app at every look (debug builds).
 
 Run only inside the container made by run-tray-check.sh, with dbus-run-session.
 Requires python3-dbus-next (Debian 12), xdotool and wmctrl.
@@ -23,12 +27,15 @@ from dbus_next.service import ServiceInterface, dbus_property, method, signal
 
 APP = "/check/deck-desktop"
 DATA = "/tmp/data"
+FAKE_DEVICES = "/tmp/fake-devices"
 RUN = [APP, "--dev", "--data-dir", DATA, "--bind", "127.0.0.1:47831"]
 APP_NAME = "io.github.caneroma.DrawerDeck"
 WATCHER = "org.kde.StatusNotifierWatcher"
 MENU = "com.canonical.dbusmenu"
+ROOT = 0
 
 failures = []
+MATCHED = set()
 
 
 def check(what, ok, detail=""):
@@ -110,22 +117,115 @@ async def properties(bus, item, path, interface):
     return {name: value.value for name, value in values.items()}
 
 
-async def menu(bus, item):
-    """The menu's rows as (id, words or "line", can be clicked)."""
-    _, (_, _, children) = await call(bus, item, "/MenuBar", MENU, "GetLayout", "iias", [0, -1, []])
-    rows = []
-    for child in children:
-        number, values, _ = child.value
-        values = {name: value.value for name, value in values.items()}
-        words = "line" if values.get("type") == "separator" else values.get("label")
-        rows.append((number, words, values.get("enabled", True)))
-    return rows
+class Importer:
+    """What KDE's importer keeps of the menu (plasma-workspace libdbusmenuqt/dbusmenuimporter.cpp): an action for each
+    row id, made once with its children-display; one level per GetLayout; a list's rows fetched when it is opened the
+    first time, and after that only when LayoutUpdated names its id. An action whose id is gone is removed with its
+    list. The menu is never asked for as a whole."""
+
+    def __init__(self, bus, item):
+        self.bus = bus
+        self.item = item
+        self.pending = []
+        self.actions = {ROOT: {"label": "", "enabled": True, "submenu": True, "children": [], "fetched": False}}
+
+    async def start(self):
+        if id(self.bus) not in MATCHED:
+            MATCHED.add(id(self.bus))
+            await call(self.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                       "AddMatch", "s", [f"type='signal',interface='{MENU}',member='LayoutUpdated'"])
+            self.bus.add_message_handler(self._heard)
+        await self.layout(ROOT)
+
+    def _heard(self, message):
+        if message.message_type == MessageType.SIGNAL and message.member == "LayoutUpdated" \
+                and message.interface == MENU:
+            self.pending.append(message.body[1])
+        return None
+
+    async def drain(self):
+        """Handles the LayoutUpdated signals heard since the last look: each for a parent KDE knows."""
+        parents, self.pending = self.pending, []
+        for parent in parents:
+            if parent in self.actions:
+                await self.layout(parent)
+
+    async def layout(self, parent):
+        _, (_, _, children) = await call(self.bus, self.item, "/MenuBar", MENU, "GetLayout", "iias",
+                                         [parent, 1, []])
+        kept = []
+        for child in children:
+            number, values, _below = child.value
+            values = {name: value.value for name, value in values.items()}
+            # a list row has its room after the words on the bus (menu.rs bus_label): compared without it
+            label = "line" if values.get("type") == "separator" else values.get("label", "").rstrip("\u2003")
+            enabled = values.get("enabled", True)
+            if number in self.actions:
+                # known: the words follow the menu, its kind was set when the action was made
+                self.actions[number]["label"] = label
+                self.actions[number]["enabled"] = enabled
+            else:
+                self.actions[number] = {"label": label, "enabled": enabled,
+                                        "submenu": values.get("children-display") == "submenu",
+                                        "children": [], "fetched": False}
+            kept.append(number)
+        for number in self.actions[parent]["children"]:
+            if number not in kept:
+                self.remove(number)
+        self.actions[parent]["children"] = kept
+        self.actions[parent]["fetched"] = True
+
+    def remove(self, number):
+        action = self.actions.pop(number, None)
+        for child in (action or {}).get("children", []):
+            self.remove(child)
+
+    def shown(self, parent=ROOT):
+        """The rows the user sees under parent now, as (id, label)."""
+        return [(n, self.actions[n]["label"]) for n in self.actions[parent]["children"]]
+
+    def submenu(self, number):
+        return self.actions[number]["submenu"]
+
+    async def open(self, number):
+        """The user opens a row: a list is fetched the first time; a row that is not a list shows nothing."""
+        action = self.actions.get(number)
+        if action is None or not action["submenu"]:
+            return []
+        if not action["fetched"]:
+            await self.layout(number)
+        return self.shown(number)
 
 
-async def click(bus, item, words):
-    number = next(n for n, label, _ in await menu(bus, item) if label == words)
+async def settle(imp, test, seconds=10):
+    """Handles what the app announces until `test` holds, or the time is out."""
+    end = time.monotonic() + seconds
+    while True:
+        await imp.drain()
+        if test():
+            return True
+        if time.monotonic() > end:
+            return False
+        await asyncio.sleep(0.1)
+
+
+def set_fake_devices(count):
+    with open(FAKE_DEVICES, "w") as file:
+        file.write(str(count))
+
+
+def names_of(rows):
+    return [label for _, label in rows if label not in ("line", "Devices ...")]
+
+
+async def click_id(bus, item, number):
     await call(bus, item, "/MenuBar", MENU, "Event", "isvu",
                [number, "clicked", Variant("i", 0), 0])
+
+
+async def click_root(imp, bus, item, words):
+    number = next(n for n, label in imp.shown(ROOT) if label == words)
+    await click_id(bus, item, number)
 
 
 def close_window():
@@ -141,7 +241,10 @@ async def main():
     tray, watcher = await panel()
     log = open("/tmp/app.log", "w")
 
-    app = subprocess.Popen(RUN + ["--minimized"], stdout=log, stderr=log)
+    # Debug builds pretend devices: the count is read from FAKE_DEVICES at every look. The app starts with none.
+    set_fake_devices(0)
+    app = subprocess.Popen(RUN + ["--minimized"], stdout=log, stderr=log,
+                           env={**os.environ, "OPEN_DECK_DEVICES_FAKE_FILE": FAKE_DEVICES})
     check("a start with the PC registers the icon", await until(lambda: watcher.items, 15))
     item = watcher.items[0]
     await asyncio.sleep(2)
@@ -154,13 +257,60 @@ async def main():
     check("its tooltip is DrawerDeck", icon["ToolTip"][2] == "DrawerDeck", icon["ToolTip"][2])
     check("a click activates it and its menu is apart",
           icon["ItemIsMenu"] is False and icon["Menu"] == "/MenuBar")
-    rows = await menu(client, item)
-    check("the menu lists the count, a line, Open and Quit",
-          [(words, on) for _, words, on in rows] == [
-              ("No device connected", False), ("line", True),
-              ("Open DrawerDeck", True), ("Quit", True)], rows)
+    imp = Importer(client, item)
+    await imp.start()
+    check("with no device the menu is a plain count, a line, Open and Quit",
+          [label for _, label in imp.shown(ROOT)] == ["No device connected", "line", "Open DrawerDeck", "Quit"],
+          imp.shown(ROOT))
+    check("and the count is not a list", not imp.submenu(imp.shown(ROOT)[0][0]))
 
-    await click(client, item, "Open DrawerDeck")
+    set_fake_devices(1)
+    check("one device: the count becomes a list",
+          await settle(imp, lambda: imp.shown(ROOT)[0][1] == "1 device connected"), imp.shown(ROOT))
+    count = imp.shown(ROOT)[0][0]
+    check("the list is opened and shows the device, a line and Devices ...",
+          names_of(await imp.open(count)) == ["Fake device 1"]
+          and [label for _, label in await imp.open(count)] == ["Fake device 1", "line", "Devices ..."],
+          imp.shown(count))
+    device_one = (await imp.open(count))[0][0]
+    check("a device opens one entry, Disconnect",
+          [label for _, label in await imp.open(device_one)] == ["Disconnect"])
+
+    await click_id(client, item, (await imp.open(count))[2][0])
+    check("Devices ... opens the window", await until(lambda: windows() == 1, 10))
+    await asyncio.sleep(1.5)
+    close_window()
+    await until(lambda: windows() == 0, 5)
+
+    set_fake_devices(2)
+    check("two devices: the opened list shows both",
+          await settle(imp, lambda: names_of(imp.shown(count)) == ["Fake device 1", "Fake device 2"]),
+          imp.shown(count))
+    device_two = imp.shown(count)[1][0]
+    await imp.open(device_two)
+    await click_id(client, item, (await imp.open(device_two))[0][0])
+    await asyncio.sleep(1)
+    check("Disconnect on the second device leaves the app running", app.poll() is None)
+
+    set_fake_devices(1)
+    check("one leaves: the opened list shows the one that is left",
+          await settle(imp, lambda: names_of(imp.shown(count)) == ["Fake device 1"]), imp.shown(count))
+
+    set_fake_devices(0)
+    check("none again: the count is plain",
+          await settle(imp, lambda: imp.shown(ROOT)[0][1] == "No device connected"), imp.shown(ROOT))
+    check("and not a list", not imp.submenu(imp.shown(ROOT)[0][0]))
+
+    set_fake_devices(1)
+    check("one again: the list comes back with the device",
+          await settle(imp, lambda: imp.shown(ROOT)[0][1] == "1 device connected"), imp.shown(ROOT))
+    count = imp.shown(ROOT)[0][0]
+    check("and shows it when opened", names_of(await imp.open(count)) == ["Fake device 1"],
+          imp.shown(count))
+    await imp.open(imp.shown(count)[0][0])
+    check("and the app runs", app.poll() is None)
+
+    await click_root(imp, client, item, "Open DrawerDeck")
     check("Open DrawerDeck opens the window", await until(lambda: windows() == 1, 10))
     await asyncio.sleep(1.5)
     close_window()
@@ -203,9 +353,11 @@ async def main():
     tray, watcher = await panel()
     check("and the icon registers when a tray comes", await until(lambda: watcher.items, 5))
     item = watcher.items[0]
+    imp = Importer(client, item)
+    await imp.start()
 
     start = time.monotonic()
-    await click(client, item, "Quit")
+    await click_root(imp, client, item, "Quit")
     ended = await until(lambda: app.poll() is not None, 5)
     took = time.monotonic() - start
     check("Quit in the menu ends the app within 2 s", ended and took < 2 and app.returncode == 0,

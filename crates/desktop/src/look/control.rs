@@ -17,6 +17,10 @@ pub const PADDING: [f32; 4] = [8.0, 12.0, 8.0, 12.0];
 const GAP: f32 = 8.0;
 /// The picture and the name share a row of this height.
 pub const HEAD: f32 = 22.0;
+/// On a small control the head gets lower first: it is at least this high, and the
+/// body keeps at least `BODY_LEAST`.
+const HEAD_LEAST: f32 = 16.0;
+const BODY_LEAST: f32 = 36.0;
 /// The picture's size in the head.
 const PICTURE: f32 = 21.0;
 /// The number and the word in the head: 14 points.
@@ -54,11 +58,19 @@ pub fn zone(rect: Rect, at: Pos2) -> Zone {
     }
 }
 
+/// The head's height on a control `height` high: `HEAD`, lower on a small control so
+/// that the body keeps `BODY_LEAST`, but never under `HEAD_LEAST`.
+pub fn head_height(height: f32) -> f32 {
+    let room = height - PADDING[0] - PADDING[2] - GAP - BODY_LEAST;
+    room.clamp(HEAD_LEAST, HEAD)
+}
+
 /// The body of a control: below the head, inside the padding and the edge.
 pub fn body(rect: Rect) -> Rect {
     let [top, right, bottom, left] = PADDING;
+    let head = head_height(rect.height());
     Rect::from_min_max(
-        pos2(rect.left() + left, rect.top() + top + HEAD + GAP),
+        pos2(rect.left() + left, rect.top() + top + head + GAP),
         pos2(rect.right() - right, rect.bottom() - bottom),
     )
 }
@@ -88,17 +100,22 @@ pub fn paint(painter: &Painter, rect: Rect, frame: &Frame) {
         TEXT
     };
     let [top, right, _, left] = PADDING;
+    let head = head_height(rect.height());
+    let picture_size = PICTURE.min(head);
     let head_mid = pos2(
-        rect.left() + left + PICTURE / 2.0,
-        rect.top() + top + HEAD / 2.0,
+        rect.left() + left + picture_size / 2.0,
+        rect.top() + top + head / 2.0,
     );
     let picture = if frame.dimmed {
         mix(PANEL, frame.tint.bright, 0.45)
     } else {
         frame.tint.bright
     };
-    super::key::picture(painter, head_mid, frame.picture, PICTURE, picture);
-    let name_at = pos2(head_mid.x + PICTURE / 2.0 + 8.0, head_mid.y + BASELINE_DOWN);
+    super::key::picture(painter, head_mid, frame.picture, picture_size, picture);
+    let name_at = pos2(
+        head_mid.x + picture_size / 2.0 + 8.0,
+        head_mid.y + BASELINE_DOWN,
+    );
     let end = rect.right() - right;
     let tail = frame
         .number
@@ -112,8 +129,8 @@ pub fn paint(painter: &Painter, rect: Rect, frame: &Frame) {
     });
     let name_room = (end - tail_width - 8.0 - name_at.x).max(0.0);
     let clip = Rect::from_min_size(
-        pos2(name_at.x, name_at.y - HEAD),
-        vec2(name_room, HEAD + 4.0),
+        pos2(name_at.x, name_at.y - head),
+        vec2(name_room, head + 4.0),
     );
     painter.with_clip_rect(clip).text(
         name_at,
@@ -178,9 +195,20 @@ mod tests {
     #[test]
     fn the_body_is_inside_the_padding_and_below_the_head() {
         let b = body(panel());
-        assert!(b.top() >= panel().top() + PADDING[0] + HEAD);
+        assert!(b.top() >= panel().top() + PADDING[0] + head_height(panel().height()));
         assert!(b.bottom() <= panel().bottom() - PADDING[2] + 0.5);
         assert!(b.left() >= panel().left() + PADDING[3]);
         assert!(b.right() <= panel().right() - PADDING[1] + 0.5);
+    }
+
+    #[test]
+    fn on_a_small_control_the_head_gets_lower_first_and_the_body_keeps_its_room() {
+        // A wheel on a 78 point tile: its head is 18 high, its body 36.
+        let small = Rect::from_min_size(pos2(0.0, 0.0), vec2(168.0, 78.0));
+        assert_eq!(head_height(78.0), 18.0);
+        assert!(body(small).height() >= BODY_LEAST, "{:?}", body(small));
+        // On a full tile the head is as it always was.
+        assert_eq!(head_height(128.0), HEAD);
+        assert_eq!(head_height(20.0), HEAD_LEAST);
     }
 }

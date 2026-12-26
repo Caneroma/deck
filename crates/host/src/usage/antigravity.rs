@@ -38,6 +38,9 @@ pub struct AntigravityAdapter {
     poll_interval: Duration,
 }
 
+/// The id this provider gives itself: the AI limits button names it.
+pub const PROVIDER_ID: &str = "antigravity";
+
 impl AntigravityAdapter {
     pub fn new(command: String, poll_interval: Duration) -> Self {
         Self::with_args(
@@ -59,7 +62,7 @@ impl AntigravityAdapter {
 #[async_trait]
 impl UsageAdapter for AntigravityAdapter {
     fn provider_id(&self) -> &'static str {
-        "antigravity"
+        PROVIDER_ID
     }
 
     fn display_name(&self) -> &'static str {

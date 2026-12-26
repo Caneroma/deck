@@ -17,7 +17,13 @@ use deck_host::macros::level::LevelOf;
 
 pub const TITLE: &str = "What should your PC do?";
 /// The cards of the page, from the search's table.
-const CARDS: [&str; 3] = ["Lock it", "Put it to sleep", "Take a screenshot"];
+const CARDS: [&str; 5] = [
+    "Lock it",
+    "Put it to sleep",
+    "Take a screenshot",
+    results::LIMITS_TITLE,
+    results::TIMER_TITLE,
+];
 const CARD_HEIGHT: f32 = 104.0;
 const COMPACT_HEIGHT: f32 = 84.0;
 const CARD_GAP: f32 = 14.0;
@@ -83,12 +89,19 @@ mod tests {
     fn the_brightness_is_a_card_only_where_this_pc_offers_it() {
         assert_eq!(
             titles(Offers::default()),
-            ["Lock it", "Put it to sleep", "Take a screenshot"]
+            [
+                "Lock it",
+                "Put it to sleep",
+                "Take a screenshot",
+                "AI limits",
+                "Timer"
+            ]
         );
         let light = Offers {
             light: true,
             ..Offers::default()
         };
         assert_eq!(titles(light).last(), Some(&"Brightness of the screen"));
+        assert_eq!(titles(light).len(), 6);
     }
 }

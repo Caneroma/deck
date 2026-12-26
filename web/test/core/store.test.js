@@ -1023,3 +1023,77 @@ test("a held empty list through the real store: the screens are told when it cou
   assert.deepEqual(chats.views(), []);
   assert.equal(chats.nextChangeMs(), null);
 });
+
+test("a Disconnect on the PC stays off until Connect again, and loading the page connects", async () => {
+  const h = await readyStore();
+  const sockets = FakeSocket.instances.length;
+  h.socket.serverClose(4001);
+  assert.equal(h.store.getState().connection, "failed");
+  assert.equal(h.store.getState().connectWord, "disconnected");
+  h.clock.advance(10 * 60 * 1000);
+  h.target.handlers.online?.();
+  assert.equal(FakeSocket.instances.length, sockets, "no timer and the network coming back do not connect");
+  assert.deepEqual(await h.store.pairFromLink("not a link"), { ok: false, message: "That does not look like a DrawerDeck pairing link." });
+  assert.equal(FakeSocket.instances.length, sockets, "a bad link does not connect the PC that was disconnected");
+  await h.store.connect();
+  assert.equal(FakeSocket.instances.length, sockets + 1, "one press of Connect again connects");
+  assert.equal(h.store.getState().connectWord, null);
+});
+
+test("loading the page after a Disconnect on the PC connects it", async () => {
+  const identity = { deviceId: "dev-1", hostId: "host-1", hostName: "Studio PC" };
+  const h = await readyStore();
+  h.socket.serverClose(4001);
+  // a new page load is a new store with the stored identity
+  const again = harness({ identity });
+  again.store.init();
+  assert.equal(FakeSocket.instances.length, 1, "a page that loads connects as it always does");
+});
+
+test("timers: the timer list is kept with the moment it came, watched like the other streams, and cleared when unwatched", async () => {
+  const h = await readyStore();
+  h.store.watch("timers");
+  const watch = requestsOf(h.socket).find((r) => r.watch?.stream === "STREAM_TIMERS");
+  assert.ok(watch, "the stream is watched");
+  const timer = { macroId: "tea", name: "Tea", state: "TIMER_STATE_RUNNING", lengthMs: 300_000, leftMs: 220_000 };
+  h.socket.serverSend(serverFrame({ event: { timerList: { timers: [timer] } } }));
+  await flush();
+  assert.deepEqual(h.store.getState().timers, { timers: [timer] });
+  assert.equal(typeof h.store.getState().timersAt, "number", "the moment it came, on this device's clock");
+  h.store.unwatch("timers");
+  assert.equal(h.store.getState().timers, null);
+  assert.equal(h.store.getState().timersAt, null);
+});
+
+test("alerts: the list is kept while the stream is watched, and ClearAlerts sends the ids", async () => {
+  const h = await readyStore();
+  h.store.watch("alerts");
+  const watch = requestsOf(h.socket).find((r) => r.watch?.stream === "STREAM_ALERTS");
+  assert.ok(watch, "the stream is watched");
+  const list = { alerts: [{ id: 7, source: "Claude Code", what: "waits", name: "Tea", needsYou: true, sinceMs: 1 }] };
+  h.socket.serverSend(serverFrame({ event: { alertList: list } }));
+  await flush();
+  assert.deepEqual(h.store.getState().alerts, list);
+  const cleared = h.store.clearAlerts([7]);
+  const clear = lastRequest(h.socket, "clearAlerts");
+  assert.deepEqual(clear.clearAlerts.ids, [7]);
+  h.socket.serverSend(serverFrame({ response: { id: clear.id, ok: true } }));
+  assert.deepEqual(await cleared, { ok: true, code: null });
+  h.store.unwatch("alerts");
+  assert.equal(h.store.getState().alerts, null);
+});
+
+test("timers: SetTimer and StopTimer send their fields, and a refusal comes back as its code", async () => {
+  const h = await readyStore();
+  const started = h.store.setTimer("tea", "Tea", 300_000);
+  const set = lastRequest(h.socket, "setTimer");
+  assert.deepEqual(set.setTimer, { macroId: "tea", name: "Tea", lengthMs: 300_000 });
+  h.socket.serverSend(serverFrame({ response: { id: set.id, ok: true } }));
+  assert.deepEqual(await started, { ok: true, code: null });
+
+  const stopped = h.store.stopTimer("tea");
+  const stop = lastRequest(h.socket, "stopTimer");
+  assert.equal(stop.stopTimer.macroId, "tea");
+  h.socket.serverSend(serverFrame({ response: { id: stop.id, ok: false, error: { code: "NOT_FOUND", message: "Macro not found", retryable: false } } }));
+  assert.deepEqual(await stopped, { ok: false, code: "NOT_FOUND" });
+});

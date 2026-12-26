@@ -13,8 +13,6 @@ pub const LAST_STAYS: &str = "The last deck stays";
 pub const ALL_DECKS: &str = "All decks";
 /// The gap between two buttons of the deck, and the room the tray keeps round them.
 pub const CELL_GAP: f32 = 12.0;
-/// The height of a deck button, side included.
-pub const CELL_HEIGHT: f32 = 90.0;
 
 /// One thing in a page's deck: a stored button by its id. A new button is not
 /// in the deck until "Add to my deck" stores it (`way`).

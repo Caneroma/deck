@@ -190,7 +190,11 @@ impl ButtonsView {
             .interactable(false)
             .show(ctx, |ui| {
                 ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-                    key::deck_key_with(ui, &key, DeckOptions::default());
+                    let options = DeckOptions {
+                        height: Some(rect.height()),
+                        ..DeckOptions::default()
+                    };
+                    key::deck_key_with(ui, &key, options);
                 });
             });
     }

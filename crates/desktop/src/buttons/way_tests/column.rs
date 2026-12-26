@@ -433,6 +433,9 @@ fn switching_a_mic_program_option_on_asks_and_stores_nothing_before_the_choice()
     });
     let mut screen =
         written("[[macros]]\nid = \"mic\"\nlabel = \"Mic\"\ngroup = \"Buttons\"\nkind = \"mic\"\n");
+    // The column has a Size row above, so it is taller: the window is too, so that the switch is in view.
+    screen.size = eframe::egui::vec2(1200.0, 1000.0);
+    screen.settle();
     let before = file(&screen);
     screen.click_on("Mic");
     screen.settle();
@@ -463,6 +466,9 @@ fn choosing_the_program_for_a_mic_option_in_the_column_stores_it() {
     });
     let mut screen =
         written("[[macros]]\nid = \"mic\"\nlabel = \"Mic\"\ngroup = \"Buttons\"\nkind = \"mic\"\n");
+    // The column has a Size row above, so it is taller: the window is too, so that the switch is in view.
+    screen.size = eframe::egui::vec2(1200.0, 1000.0);
+    screen.settle();
     screen.click_on("Mic");
     screen.settle();
     screen.click_on("Only in one program");
@@ -521,6 +527,9 @@ fn the_words_of_a_two_sided_switch_stay_inside_their_pills_in_the_column() {
     });
     let mut screen =
         written("[[macros]]\nid = \"mic\"\nlabel = \"Mic\"\ngroup = \"Buttons\"\nkind = \"mic\"\n");
+    // The column has a Size row above, so it is taller: the window is too, so that the switch is in view.
+    screen.size = eframe::egui::vec2(1200.0, 1000.0);
+    screen.settle();
     screen.click_on("Mic");
     screen.settle();
     scroll_the_column_down(&mut screen);

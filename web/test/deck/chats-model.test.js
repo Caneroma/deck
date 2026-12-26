@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  programOf, stateOf, sinceText, chatWord, chatView, chatViews, stripOf, faceOf, sideBOf, sideRowsOf,
+  programOf, stateOf, sinceText, chatWord, chatView, chatViews, sideRowsOf,
   createAlerts, MAX_CHATS, nextTextChangeMs,
 } from '../../public/js/deck/chats-model.js';
 
@@ -94,31 +94,6 @@ test('with the PC away the chats are shown dimmed with their last words, and no 
   const [v] = chatViews({ chats: [chat(1, 'NEEDS_YOU')] }, { pcNow: PC, online: false });
   assert.equal(v.away, true);
   assert.equal(v.lamp, false);
-});
-
-test('the strip shows the most urgent chat in front, and the others count for "+N"', () => {
-  assert.deepEqual(stripOf([]), { shown: false, first: null, others: [] });
-  const list = views([chat(1, 'NEEDS_YOU'), chat(2, 'WORKING'), chat(3, 'DONE')]);
-  const s = stripOf(list);
-  assert.equal(s.shown, true);
-  assert.equal(s.first.id, 1);
-  assert.deepEqual(s.others.map((v) => v.id), [2, 3]);
-});
-
-test('the strip turns to its other side only while there are other chats, and goes back when they are gone', () => {
-  assert.equal(faceOf(1, 3), 1);
-  assert.equal(faceOf(1, 1), 0, 'one chat has no other side');
-  assert.equal(faceOf(1, 0), 0, 'a list that became empty while the strip showed the other side brings it back');
-  assert.equal(faceOf(0, 5), 0);
-});
-
-test('the other side shows up to two of the other chats, and what is left is counted for the PC button', () => {
-  const one = views([chat(1, 'WORKING'), chat(2, 'WORKING')]).slice(1);
-  assert.deepEqual(sideBOf(one), { keys: one, rest: 0 });
-  const four = views([1, 2, 3, 4, 5].map((i) => chat(i, 'WORKING'))).slice(1);
-  const side = sideBOf(four);
-  assert.equal(side.keys.length, 2);
-  assert.equal(side.rest, 2);
 });
 
 test('the tablet column shows up to three chats, and from four on two and the count of the rest', () => {

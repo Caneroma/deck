@@ -32,8 +32,29 @@ pub fn new_form(page: &str) -> MacroForm {
 
 /// The form as it is stored: a blank name becomes "Button", and a script with no
 /// chosen interpreter takes the one its text looks like.
+/// The colour a tile that only shows is stored with: the host's default, which the file
+/// does not write, so that no colour is written for it.
+const NO_COLOUR: &str = "#5EEAD4";
+
 pub fn stored_form(form: &MacroForm) -> MacroForm {
     let mut form = super::switch_form::tidy(form);
+    // A tile that only shows has no question, no picture and no colour: none is written, whatever was chosen before.
+    if matches!(form.kind, MacroKind::Music | MacroKind::Limits) {
+        form.confirm = false;
+        form.switch = None;
+        form.hold = false;
+        form.icon.clear();
+        form.site_icon = None;
+        form.colour = NO_COLOUR.to_string();
+    }
+    // A timer tile: no question, no picture, no switch; its colour stays (the host takes one for it).
+    if form.kind == MacroKind::Timer {
+        form.confirm = false;
+        form.switch = None;
+        form.hold = false;
+        form.icon.clear();
+        form.site_icon = None;
+    }
     if form.label.trim().is_empty() {
         form.label = "Button".to_string();
     }
@@ -251,5 +272,60 @@ mod tests {
             not_ready(&stored_form(&script), &[]).as_deref(),
             Some("write the script first.")
         );
+    }
+
+    /// A tile that only shows is stored with no question, picture or colour, whatever
+    /// was chosen before it: the host would refuse the question and writes no colour
+    /// that is the default.
+    #[test]
+    fn a_tile_is_stored_without_a_question_a_picture_or_a_colour() {
+        for kind in [MacroKind::Music, MacroKind::Limits] {
+            let mut form = new_form("Stream");
+            form.kind = kind;
+            form.confirm = true;
+            form.hold = true;
+            form.icon = ":gauge".to_string();
+            form.site_icon = Some("abc".to_string());
+            form.colour = "#FF0000".to_string();
+            let stored = stored_form(&form);
+            assert!(!stored.confirm, "{kind:?} asks no question");
+            assert!(!stored.hold);
+            assert_eq!(stored.icon, "", "{kind:?} has no picture");
+            assert!(stored.site_icon.is_none());
+            assert_eq!(
+                stored.colour, "#5EEAD4",
+                "{kind:?} has the host's default colour"
+            );
+        }
+    }
+
+    /// A timer tile has no question and no picture, but keeps its colour: the host takes a colour for it.
+    #[test]
+    fn a_timer_tile_is_stored_without_a_question_or_a_picture_and_keeps_its_colour() {
+        let mut form = new_form("Tea");
+        form.kind = MacroKind::Timer;
+        form.confirm = true;
+        form.hold = true;
+        form.icon = ":timer".to_string();
+        form.site_icon = Some("abc".to_string());
+        form.colour = "#AC93FF".to_string();
+        let stored = stored_form(&form);
+        assert!(!stored.confirm, "a timer asks no question");
+        assert!(!stored.hold);
+        assert_eq!(stored.icon, "", "a timer has no picture of its own");
+        assert!(stored.site_icon.is_none());
+        assert_eq!(stored.colour, "#AC93FF");
+    }
+
+    /// A button that is not a tile keeps its picture and colour as they are.
+    #[test]
+    fn a_button_keeps_its_picture_and_colour() {
+        let mut form = new_form("Stream");
+        form.kind = MacroKind::Command;
+        form.icon = ":gauge".to_string();
+        form.colour = "#FF0000".to_string();
+        let stored = stored_form(&form);
+        assert_eq!(stored.icon, ":gauge");
+        assert_eq!(stored.colour, "#FF0000");
     }
 }

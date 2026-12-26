@@ -449,6 +449,28 @@ fn fixture_set() -> Vec<(&'static str, Envelope)> {
                     mac: "02:11:22:33:44:55".into(),
                     broadcast: "192.168.1.255".into(),
                 }],
+                power: None,
+            })),
+        ),
+        (
+            "event-system-power",
+            event(event::Body::System(SystemSnapshot {
+                timestamp_ms: 1_800_000_000_000,
+                hostname: "laptop".into(),
+                os_name: "Linux".into(),
+                power: Some(PowerReadings {
+                    processor_watts: Some(14.5),
+                    graphics_watts: None,
+                    graphics_asleep: true,
+                    battery: Some(BatteryReading {
+                        percent: 62.0,
+                        state: BatteryState::Discharging as i32,
+                        watts: Some(18.25),
+                        seconds_left: Some(4_800),
+                        health_percent: Some(88.0),
+                    }),
+                }),
+                ..SystemSnapshot::default()
             })),
         ),
         (

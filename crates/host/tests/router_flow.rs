@@ -522,8 +522,21 @@ async fn enforces_scopes() {
             text: "secret text".to_string(),
         }))
         .await;
+    client
+        .send_input(input_event::Body::DesktopAction(
+            deck_protocol::DesktopAction {
+                action: deck_protocol::DesktopActionKind::ShowDesktop as i32,
+            },
+        ))
+        .await;
     client.expect_no_event(Duration::from_millis(100)).await;
     assert!(harness.input_sink.calls().is_empty());
+    assert_eq!(
+        harness
+            .desktop
+            .count(deck_protocol::DesktopActionKind::ShowDesktop),
+        0
+    );
 
     // Ping only needs an authenticated device with any scope.
     let pong = client
@@ -1421,6 +1434,50 @@ async fn media_watchers_are_counted_exactly() {
     wait_for_media_watchers(&harness, 0).await;
 }
 
+async fn wait_for_system_watchers(harness: &Harness, expected: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while harness.system.watcher_count() != expected {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "system watcher count stuck at {} (expected {expected})",
+            harness.system.watcher_count()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn system_watchers_are_counted_exactly() {
+    let (harness, creds, device_id) = harness_with_device(&all_scopes()).await;
+    assert_eq!(harness.system.watcher_count(), 0);
+
+    let mut client = connect_authenticated(&harness, &creds, &device_id).await;
+    watch(&mut client, 1, Stream::System).await;
+    wait_for_system_watchers(&harness, 1).await;
+
+    watch(&mut client, 2, Stream::System).await;
+    assert_eq!(
+        harness.system.watcher_count(),
+        1,
+        "a repeat watch counts once"
+    );
+
+    unwatch(&mut client, 3, Stream::System).await;
+    wait_for_system_watchers(&harness, 0).await;
+
+    watch(&mut client, 4, Stream::System).await;
+    wait_for_system_watchers(&harness, 1).await;
+
+    let mut second = connect_authenticated(&harness, &creds, &device_id).await;
+    watch(&mut second, 1, Stream::System).await;
+    wait_for_system_watchers(&harness, 2).await;
+
+    drop(client);
+    wait_for_system_watchers(&harness, 1).await;
+    drop(second);
+    wait_for_system_watchers(&harness, 0).await;
+}
+
 fn host_config_event(event: Event) -> deck_protocol::HostConfig {
     match event.body {
         Some(event::Body::HostConfig(config)) => config,
@@ -2166,4 +2223,38 @@ async fn watching_the_buttons_reads_their_states_and_the_mute_key_shows_at_once(
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// A desktop action from a phone with INPUT_CONTROL reaches the desktop once per action.
+#[tokio::test]
+async fn a_desktop_action_from_a_phone_with_input_control_reaches_the_desktop() {
+    let (harness, creds, device_id) = harness_with_device(&[Scope::InputControl]).await;
+    let mut client = connect_authenticated(&harness, &creds, &device_id).await;
+
+    client
+        .send_input(input_event::Body::DesktopAction(
+            deck_protocol::DesktopAction {
+                action: deck_protocol::DesktopActionKind::AllWindows as i32,
+            },
+        ))
+        .await;
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while harness
+        .desktop
+        .count(deck_protocol::DesktopActionKind::AllWindows)
+        == 0
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "the action never arrived"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        harness
+            .desktop
+            .count(deck_protocol::DesktopActionKind::AllWindows),
+        1
+    );
+    assert!(harness.input_sink.calls().is_empty());
 }

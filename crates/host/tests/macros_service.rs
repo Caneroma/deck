@@ -1198,6 +1198,11 @@ url = "{secret_url}"
             icon: ">>".to_string(),
             color: "#DAFA9C".to_string(),
             confirm: true,
+            // Every button is told its place and size, also in a deck nobody arranged.
+            place: Some(deck_protocol::GridPlace { row: 0, column: 0 }),
+            tablet_place: Some(deck_protocol::GridPlace { row: 0, column: 0 }),
+            wide: 1,
+            high: 1,
             ..Macro::default()
         }
     );

@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use deck_protocol::PROTOCOL_VERSION;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
 use crate::pairing::ClientKind;
@@ -52,16 +53,50 @@ pub struct WebConfig {
     /// When false, browsers get a plain "off" page and cannot pair or connect.
     pub enabled: bool,
     pub assets: Vec<AssetFile>,
+    /// `build_id(&assets)`, worked out once when the config is made.
+    build: String,
 }
 
 impl WebConfig {
     /// The web client compiled into this build.
     pub fn embedded(enabled: bool) -> Self {
+        Self::with_assets(enabled, EMBEDDED_FILES.to_vec())
+    }
+
+    /// A web client of these files.
+    pub fn with_assets(enabled: bool, assets: Vec<AssetFile>) -> Self {
+        let build = build_id(&assets);
         Self {
             enabled,
-            assets: EMBEDDED_FILES.to_vec(),
+            assets,
+            build,
         }
     }
+
+    /// The build of the files served: a page compares it with the one it has, and loads again when it differs.
+    pub fn build(&self) -> &str {
+        &self.build
+    }
+}
+
+/// The build of a web client: 16 hex characters of a SHA-256 over its files, each file's name and bytes, in name order.
+/// Another build of the files is another build here, so a page that was loaded before the update knows to load again.
+pub fn build_id(assets: &[AssetFile]) -> String {
+    let mut files: Vec<&AssetFile> = assets.iter().collect();
+    files.sort_by(|a, b| a.path.cmp(b.path));
+    let mut hasher = Sha256::new();
+    for file in files {
+        hasher.update((file.path.len() as u64).to_le_bytes());
+        hasher.update(file.path.as_bytes());
+        hasher.update((file.bytes.len() as u64).to_le_bytes());
+        hasher.update(file.bytes);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 impl Default for WebConfig {
@@ -351,7 +386,7 @@ pub fn static_response(head: &RequestHead, web: &WebConfig) -> Response {
     }
     let path = head.target.split(['?', '#']).next().unwrap_or("");
     if path == VERSION_PATH {
-        return version_response();
+        return version_response(web.build());
     }
     if let Some(file) = path.strip_prefix(PICTURES_PREFIX) {
         return match pictures::svg_for(file) {
@@ -401,9 +436,9 @@ fn asset_key(path: &str) -> Option<&str> {
     (!unsafe_segment).then_some(relative)
 }
 
-fn version_response() -> Response {
+fn version_response(build: &str) -> Response {
     let body = format!(
-        "{{\"name\":\"DrawerDeck\",\"version\":\"{}\",\"protocol\":{PROTOCOL_VERSION},\"web\":true}}",
+        "{{\"name\":\"DrawerDeck\",\"version\":\"{}\",\"protocol\":{PROTOCOL_VERSION},\"web\":true,\"build\":\"{build}\"}}",
         env!("CARGO_PKG_VERSION")
     );
     Response {
@@ -459,9 +494,9 @@ mod tests {
     const FAKE_SCRIPT: &[u8] = b"console.log('x');";
 
     fn fake_web(enabled: bool) -> WebConfig {
-        WebConfig {
+        WebConfig::with_assets(
             enabled,
-            assets: vec![
+            vec![
                 AssetFile {
                     path: "index.html",
                     mime: HTML,
@@ -473,7 +508,7 @@ mod tests {
                     bytes: FAKE_SCRIPT,
                 },
             ],
-        }
+        )
     }
 
     fn head(text: &str) -> RequestHead {
@@ -621,14 +656,53 @@ mod tests {
     }
 
     #[test]
-    fn version_json_reports_name_version_protocol_and_web_flag() {
-        let response = static_response(&head("GET /version.json HTTP/1.1"), &fake_web(true));
+    fn version_json_reports_name_version_protocol_web_flag_and_build() {
+        let web = fake_web(true);
+        let response = static_response(&head("GET /version.json HTTP/1.1"), &web);
         assert_eq!(response.status, Status::Ok);
         let expected = format!(
-            "{{\"name\":\"DrawerDeck\",\"version\":\"{}\",\"protocol\":1,\"web\":true}}",
-            env!("CARGO_PKG_VERSION")
+            "{{\"name\":\"DrawerDeck\",\"version\":\"{}\",\"protocol\":1,\"web\":true,\"build\":\"{}\"}}",
+            env!("CARGO_PKG_VERSION"),
+            build_id(&web.assets)
         );
         assert_eq!(response.body.as_ref(), expected.as_bytes());
+    }
+
+    #[test]
+    fn build_is_sixteen_hex_characters_of_the_files_names_and_bytes_in_name_order() {
+        let web = fake_web(true);
+        let build = web.build();
+        assert_eq!(build.len(), 16, "{build}");
+        assert!(
+            build
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{build}"
+        );
+        assert_eq!(build, build_id(&web.assets));
+
+        let mut reversed = web.assets.clone();
+        reversed.reverse();
+        assert_eq!(
+            build_id(&reversed),
+            build,
+            "the order the files are listed in does not count"
+        );
+
+        let mut changed = web.assets.clone();
+        changed[1].bytes = b"console.log('y');";
+        assert_ne!(build_id(&changed), build, "a changed byte is another build");
+
+        let mut renamed = web.assets.clone();
+        renamed[1].path = "js/other.js";
+        assert_ne!(build_id(&renamed), build, "a renamed file is another build");
+    }
+
+    #[test]
+    fn the_embedded_client_has_a_build_of_its_own() {
+        let build = WebConfig::embedded(true).build().to_string();
+        assert_eq!(build.len(), 16);
+        assert_eq!(build, build_id(EMBEDDED_FILES));
     }
 
     #[test]

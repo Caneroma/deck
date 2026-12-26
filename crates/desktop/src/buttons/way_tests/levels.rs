@@ -95,6 +95,8 @@ fn the_brightness_is_a_card_of_control_this_pc_only_where_offered() {
         ..Offers::default()
     });
     let mut screen = Screen::with(DECK);
+    // tall enough for every card of the page: the brightness is the last one
+    screen.size = eframe::egui::vec2(1200.0, 1000.0);
     screen.press(Key::N);
     screen.settle();
     screen.click_on("Control this PC");

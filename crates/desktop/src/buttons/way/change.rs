@@ -56,6 +56,11 @@ pub fn page_of(choice: Choice) -> (Page, Option<Tab>) {
         Choice::Level => (Page::Sound, None),
         // An output's page comes with its window (a later task); none is offered yet.
         Choice::Few => (Page::Sound, None),
+        // The Music tile is made on "Sound and mic"; the AI limits tile's provider is asked on "Which one?".
+        Choice::Music => (Page::Sound, None),
+        Choice::Limits => (Page::Limits, None),
+        // The timer is set up on "Control this PC", where its card is; its name is changed in its column.
+        Choice::Timer => (Page::Pc, None),
     }
 }
 
@@ -239,6 +244,11 @@ fn running(line: &str) -> Option<When> {
 /// spaces is one word). None when the line cannot be read.
 fn first_word(line: &str) -> Option<String> {
     split_line(line).ok()?.into_iter().next()
+}
+
+/// Whether the stored button `change` is an AI limits tile that shows the provider `id`.
+pub fn limits_is(id: &str, change: &Change) -> bool {
+    change.choice == Choice::Limits && change.form.limits.as_deref() == Some(id)
 }
 
 /// Whether a result is what the button being changed does already: its tile is

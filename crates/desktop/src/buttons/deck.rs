@@ -6,7 +6,8 @@
 //! Esc puts it back.
 
 use deck_host::macros::MacroKind;
-use deck_host::macros::places::{Grid, Place, Thing, dropped, landing, span_of};
+use deck_host::macros::places::Place;
+use deck_host::macros::tiles::{self, Size, Tile};
 use deck_host::macros::{MacroDefinition, MacroStore};
 use deck_protocol::{Macro, MacroState, SwitchState};
 use eframe::egui::{
@@ -15,6 +16,7 @@ use eframe::egui::{
 };
 
 use super::controls::Kind;
+use super::deck_media;
 use super::model::{self, Cell, Item, Status};
 use super::places::{self, Cells};
 use super::{ButtonsView, Snapshot, deck_controls, keyboard, ops};
@@ -26,7 +28,6 @@ use crate::look::fonts;
 use crate::look::icons;
 use crate::look::key::{self, DeckKey, DeckOptions, Lamp, Skin};
 use crate::look::motion::{self, EASE, Spring, Tween};
-use crate::look::seg;
 use crate::macros::colour::nearest_colour;
 use crate::macros::model::MacroForm;
 use crate::macros::picture::picture_for;
@@ -45,7 +46,6 @@ const SCROLL_STEP: f32 = 10.0;
 /// The frame of a free place: how round, and how thick its dashes are.
 const FREE_CORNER: f32 = 14.0;
 const FREE_LINE: f32 = 1.0;
-const GRID_SWITCH_WIDTH: f32 = 200.0;
 /// The chosen button's outline stands 6 points outside the key; the scrolling area leaves this room on every side.
 const OUTLINE_ROOM: f32 = 8.0;
 /// A lifted button may go a third as far past the tray's edge as it is.
@@ -467,32 +467,33 @@ fn landed(ui: &Ui, id: Id, to: f32) -> bool {
 }
 
 impl ButtonsView {
-    /// The things of the open deck's grid, as the host's rules take them.
-    fn things(&self, snap: &Snapshot, items: &[Item]) -> Vec<Thing> {
-        let columns = self.grid.columns();
-        items
+    /// The tiles of the open deck's buttons, as the host's rules take them.
+    pub(super) fn tiles_of(snap: &Snapshot, items: &[Item]) -> Vec<Tile> {
+        let defs: Option<Vec<&MacroDefinition>> = items
             .iter()
-            .map(|Item::Stored(id)| match snap.definition(id) {
-                Some(definition) => Thing {
-                    span: span_of(definition, columns),
-                    stored: definition.place.get(self.grid),
-                },
-                None => Thing {
-                    span: 1,
+            .map(|Item::Stored(id)| snap.definition(id))
+            .collect();
+        match defs {
+            Some(defs) => tiles::deck_tiles(defs),
+            None => items
+                .iter()
+                .map(|_| Tile {
+                    size: Size::new(1, 1),
                     stored: None,
-                },
-            })
-            .collect()
+                })
+                .collect(),
+        }
     }
 
-    /// Writes where the buttons `items` stand in the grid shown.
+    /// Writes where the buttons `items` stand in the deck, each with its `sizes`.
     pub(super) fn write_places(
         &self,
         store: &MacroStore,
         items: &[Item],
+        sizes: &[Size],
         places: &[Place],
     ) -> Result<(), String> {
-        ops::write_places(store, self.grid, items, places)
+        ops::write_places(store, items, sizes, places)
     }
 
     /// Puts the button `id`, made on the free place `to`, there. The other
@@ -509,36 +510,9 @@ impl ButtonsView {
         let Some(from) = items.iter().position(|Item::Stored(of)| of == id) else {
             return Ok(());
         };
-        let columns = self.grid.columns();
-        let cells = Cells::of(&self.things(snap, &items), columns);
-        let after = dropped(&cells.spans, &cells.places, from, to, columns);
-        self.write_places(store, &items, &after)
-    }
-
-    /// "Phone" and "Tablet": whose grid is arranged.
-    pub(crate) fn grid_switch(&mut self, ui: &mut Ui) {
-        let width = ui.available_width().min(GRID_SWITCH_WIDTH);
-        ui.horizontal(|ui| {
-            ui.add_space((ui.available_width() - width).max(0.0));
-            let chosen = usize::from(self.grid == Grid::Tablet);
-            let row = seg::Seg {
-                id: Id::NULL.with("buttons-grid"),
-                items: &["Phone", "Tablet"],
-                chosen,
-                enabled: true,
-                width,
-            };
-            if let Some(picked) = seg::seg_small(ui, &row) {
-                self.grid = if picked == 0 {
-                    Grid::Phone
-                } else {
-                    Grid::Tablet
-                };
-                self.drag = None;
-                self.landing = None;
-                self.tray_scroll = 0.0;
-            }
-        });
+        let cells = Cells::of(&Self::tiles_of(snap, &items));
+        let after = tiles::dropped(&cells.sizes, &cells.places, from, to);
+        self.write_places(store, &items, &cells.sizes, &after)
     }
 
     /// The tray with the open page's grid, and what presses and keys do to it.
@@ -567,9 +541,8 @@ impl ButtonsView {
             );
             inner.min.y += EMPTY_LINE;
         }
-        let columns = self.grid.columns();
-        let things = self.things(snap, &items);
-        let stored = Cells::of(&things, columns);
+        let tile_list = Self::tiles_of(snap, &items);
+        let stored = Cells::of(&tile_list);
         // While a button is held over a place, the others show where they would go.
         let held = self.drag.as_ref().filter(|drag| drag.lifted);
         let shown = match held.and_then(|drag| {
@@ -577,16 +550,16 @@ impl ButtonsView {
             Some((from, drag.over?))
         }) {
             Some((from, to)) => {
-                let after = dropped(&stored.spans, &stored.places, from, to, columns);
-                let moved: Vec<Thing> = things
+                let after = tiles::dropped(&stored.sizes, &stored.places, from, to);
+                let moved: Vec<Tile> = tile_list
                     .iter()
                     .zip(after)
-                    .map(|(thing, place)| Thing {
+                    .map(|(tile, place)| Tile {
                         stored: Some(place),
-                        ..*thing
+                        ..*tile
                     })
                     .collect();
-                Cells::of(&moved, columns)
+                Cells::of(&moved)
             }
             None => stored.clone(),
         };
@@ -594,11 +567,15 @@ impl ButtonsView {
         let cells: Vec<Cell> = shown
             .places
             .iter()
-            .zip(&shown.spans)
-            .map(|(place, &span)| places::cell(*place, span, columns, width))
-            .chain(std::iter::once(places::cell(shown.add, 1, columns, width)))
+            .zip(&shown.sizes)
+            .map(|(place, size)| places::cell(*place, *size, width))
+            .chain(std::iter::once(places::cell(
+                shown.add,
+                Size::new(1, 1),
+                width,
+            )))
             .collect();
-        let content_h = (shown.rows as f32 * (model::CELL_HEIGHT + model::CELL_GAP)
+        let content_h = (shown.rows as f32 * (places::side(width) + model::CELL_GAP)
             - model::CELL_GAP)
             .max(inner.height());
         self.keyboard.cells = stored.clone();
@@ -639,6 +616,7 @@ impl ButtonsView {
                     let origin = content.min + vec2(OUTLINE_ROOM, OUTLINE_ROOM);
                     events.origin = origin;
                     self.paint_free(ui, origin, width, &shown, &mut events);
+                    Self::paint_phone_line(ui, origin, width, &shown);
                     self.paint_deck(ui, origin, snap, &items, &cells, &shown, &mut events);
                 });
             self.tray_scroll = scroll.state.clamped_offset().y;
@@ -696,7 +674,7 @@ impl ButtonsView {
         let chosen = self.chosen.as_ref();
         let cell = match (added, free) {
             (Some(index), _) => cells[index],
-            (None, Some(place)) => places::cell(place, 1, shown.columns, width),
+            (None, Some(place)) => places::cell(place, Size::new(1, 1), width),
             (None, None) if focused == Some(keyboard::add_id()) => cells[items.len()],
             (None, None) => match chosen.and_then(|c| items.iter().position(|i| i == c)) {
                 Some(index) => cells[index],
@@ -719,7 +697,7 @@ impl ButtonsView {
     ) {
         let dragging = self.drag.as_ref().is_some_and(|drag| drag.lifted);
         for place in shown.free() {
-            let cell = places::cell(place, 1, shown.columns, width);
+            let cell = places::cell(place, Size::new(1, 1), width);
             let rect = Rect::from_min_size(origin + vec2(cell.x, cell.y), vec2(cell.w, cell.h));
             let response = ui
                 .interact(rect, keyboard::free_id(place), Sense::click())
@@ -759,6 +737,32 @@ impl ButtonsView {
                 key::picture(painter, rect.center(), "plus", 22.0, SOFT);
             }
         }
+    }
+
+    /// The thin dashed line under the fourth row, with what a phone shows at once.
+    /// It lies in the gap between the rows and takes no clicks; it is only there
+    /// when something stands in the fifth row or lower.
+    fn paint_phone_line(ui: &mut Ui, origin: Pos2, width: f32, shown: &Cells) {
+        if !shown.places.iter().any(|at| at.row >= places::PHONE_ROWS) {
+            return;
+        }
+        let y = origin.y + places::phone_line(width);
+        let left = origin.x + places::left(width);
+        let right = left + places::grid_width(width);
+        let painter = ui.painter();
+        painter.extend(Shape::dashed_line(
+            &[pos2(left, y), pos2(right, y)],
+            Stroke::new(1.0, DASHED),
+            6.0,
+            5.0,
+        ));
+        painter.text(
+            pos2(right, y),
+            Align2::RIGHT_CENTER,
+            "Your phone shows this much at once",
+            fonts::text(11.0),
+            SOFT,
+        );
     }
 
     /// Once a let-go button's spring has arrived, it is an ordinary key again.
@@ -804,6 +808,17 @@ impl ButtonsView {
                 lifted = Some((item.clone(), rect));
                 continue;
             }
+            if let Some(def) = deck_media::media_of(item, snap) {
+                let chosen = !elsewhere && self.chosen.as_ref() == Some(item);
+                let out = deck_media::paint(ui, rect, item, def, chosen);
+                if out.clicked {
+                    events.clicked = Some(item.clone());
+                }
+                if out.pressed && self.drag.is_none() {
+                    events.pressed = Some((item.clone(), rect));
+                }
+                continue;
+            }
             if let Some((def, kind)) = deck_controls::control_of(item, snap) {
                 let chosen = !elsewhere && self.chosen.as_ref() == Some(item);
                 let out = self.paint_control(ui, rect, item, def, kind, chosen, false);
@@ -824,6 +839,7 @@ impl ButtonsView {
                 chosen: !elsewhere && !hidden && self.chosen.as_ref() == Some(item),
                 draggable: true,
                 lift: false,
+                height: Some(cell.h),
                 ..DeckOptions::default()
             };
             let mut dk = deck_key_of(key_id(item), &look, cell.w);
@@ -859,7 +875,8 @@ impl ButtonsView {
             }
             let look = look_for(self, snap, &item);
             let control = deck_controls::control_of(&item, snap);
-            self.paint_lifted(ui, &item, &look, rect, control);
+            let media = deck_media::media_of(&item, snap);
+            self.paint_lifted(ui, &item, &look, rect, control, media);
         }
     }
 
@@ -892,6 +909,7 @@ impl ButtonsView {
         look: &Look,
         rect: Rect,
         control: Option<(&MacroDefinition, Kind)>,
+        media: Option<&MacroDefinition>,
     ) {
         let layer = LayerId::new(Order::Foreground, Id::NULL.with("deck-lifted"));
         let small = self
@@ -923,12 +941,19 @@ impl ButtonsView {
                             self.paint_control_lifted(ui, rect, def, kind)
                         });
                     }
+                    // A music or AI limits tile is lifted as it is drawn, without a press.
+                    None if media.is_some() => {
+                        if let Some(def) = media {
+                            deck_media::face(ui.painter(), rect, def, true);
+                        }
+                    }
                     None => {
                         let dk = deck_key_of(key_id(item), look, rect.width());
                         let options = DeckOptions {
                             chosen: true,
                             draggable: true,
                             lift: true,
+                            height: Some(rect.height()),
                             ..DeckOptions::default()
                         };
                         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
@@ -1042,14 +1067,10 @@ impl ButtonsView {
                     let over_tabs = self.tabs.slot().is_some_and(|slot| slot.contains(p));
                     drag.over = (!over_tabs && !above).then(|| {
                         // The middle of the first place it takes says where it goes.
-                        let one = places::column_width(stored.columns, inner.width());
-                        let under = places::place_under(
-                            drag.at.x + one / 2.0,
-                            drag.at.y + model::CELL_HEIGHT / 2.0,
-                            stored.columns,
-                            inner.width(),
-                        );
-                        landing(under, stored.spans[from], stored.columns)
+                        let half = places::side(inner.width()) / 2.0;
+                        let under =
+                            places::place_under(drag.at.x + half, drag.at.y + half, inner.width());
+                        tiles::landing(under, stored.sizes[from])
                     });
                     if p.y < inner.top() + EDGE_ZONE && !above {
                         self.tray_scroll = (self.tray_scroll - SCROLL_STEP).max(0.0);
@@ -1090,8 +1111,8 @@ impl ButtonsView {
             if let Some(from) = items.iter().position(|i| *i == drag.item)
                 && let Some(to) = drag.over.filter(|to| !escape && *to != stored.places[from])
             {
-                let after = dropped(&stored.spans, &stored.places, from, to, stored.columns);
-                if let Err(error) = self.write_places(store, items, &after) {
+                let after = tiles::dropped(&stored.sizes, &stored.places, from, to);
+                if let Err(error) = self.write_places(store, items, &stored.sizes, &after) {
                     self.notice(format!("Could not save that. {error}"), snap.clock);
                 }
             }

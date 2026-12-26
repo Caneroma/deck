@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use deck_host::devices::DeviceStore;
 use deck_host::identity::HostIdentity;
-use deck_host::input::{HoldTimes, InputController, MockInputSink};
+use deck_host::input::{HoldTimes, InputController, MockInputSink, PretendDesktop};
 use deck_host::layout::LayoutStore;
 use deck_host::macros::{MacroRegistry, MacroService, MacroSettings, SystemMacroActions};
 use deck_host::media::{MediaBackend, MediaService, MediaSettings, MockMediaBackend};
@@ -475,6 +475,22 @@ impl TestClient {
         self.expect_closed_within(IO_TIMEOUT).await;
     }
 
+    /// The connection ends with a close frame that carries `code`.
+    pub async fn expect_closed_with(&mut self, code: u16) {
+        let closed = tokio::time::timeout(IO_TIMEOUT, async {
+            loop {
+                match self.ws.next().await {
+                    Some(Ok(Message::Close(Some(frame)))) => return u16::from(frame.code),
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    other => panic!("expected a close frame with a code, got {other:?}"),
+                }
+            }
+        })
+        .await
+        .expect("connection stayed open");
+        assert_eq!(closed, code, "close code");
+    }
+
     pub async fn expect_closed_within(&mut self, timeout: Duration) {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -588,6 +604,8 @@ pub struct HostOptions {
     pub macros: Option<MacroRegistry>,
     pub system_interval: Duration,
     pub pre_paired: Option<PrePairedDevice>,
+    /// More paired devices, after `pre_paired`, in this order.
+    pub also_paired: Vec<PrePairedDevice>,
     /// Media backend for the test host. `None` uses the simulated backend.
     pub media: Option<Arc<dyn MediaBackend>>,
     /// Power backend for the test host. `None` uses the refusing backend.
@@ -608,6 +626,8 @@ pub struct HostOptions {
     pub levels: Option<std::sync::Arc<dyn deck_host::levels::LevelTools>>,
     /// The AI chats of the test host. `None` uses the pretended programs, never this PC's.
     pub chats: Option<deck_host::chats::ChatService>,
+    /// The `gh` the GitHub connection runs. None: a path that does not exist, so that no real tool runs.
+    pub github: Option<deck_host::connections::github::Program>,
 }
 
 impl Default for HostOptions {
@@ -625,6 +645,7 @@ impl Default for HostOptions {
             macros: None,
             system_interval: Duration::from_millis(25),
             pre_paired: None,
+            also_paired: Vec::new(),
             media: None,
             power: None,
             web: None,
@@ -635,6 +656,7 @@ impl Default for HostOptions {
             write_limit: None,
             levels: None,
             chats: None,
+            github: None,
         }
     }
 }
@@ -649,9 +671,14 @@ pub struct Harness {
     pub media: MediaService,
     pub layout: Arc<LayoutStore>,
     pub input_sink: Arc<MockInputSink>,
+    pub desktop: Arc<PretendDesktop>,
     pub data_dir: tempfile::TempDir,
     pub pre_paired: Option<deck_host::devices::DeviceRecord>,
+    /// The devices from `HostOptions::also_paired`, in order.
+    pub also_paired: Vec<deck_host::devices::DeviceRecord>,
     pub admin: deck_host::server::DeviceAdmin,
+    /// The alerts of this host: the same service the devices watch.
+    pub alerts: deck_host::alerts::service::AlertService,
     task: JoinHandle<()>,
 }
 
@@ -733,6 +760,14 @@ pub async fn start_harness(options: HostOptions) -> Harness {
             .add(device.name, device.public_key_der, &device.scopes)
             .expect("add pre-paired device")
     });
+    let mut also_paired = Vec::new();
+    for device in options.also_paired {
+        also_paired.push(
+            devices
+                .add(device.name, device.public_key_der, &device.scopes)
+                .expect("add paired device"),
+        );
+    }
 
     let system = SystemService::start(Box::new(MockSystemSource::new()), options.system_interval);
     let adapters = options.adapters.unwrap_or_else(mock_usage_adapters);
@@ -752,7 +787,8 @@ pub async fn start_harness(options: HostOptions) -> Harness {
         data_dir.path().join("macro-icons"),
     );
     let input_sink = Arc::new(MockInputSink::new());
-    let input = InputController::new(input_sink.clone());
+    let desktop = Arc::new(PretendDesktop::default());
+    let input = InputController::new(input_sink.clone()).with_desktop(desktop.clone());
     let input_for_levels = input.clone();
     let media_backend = options
         .media
@@ -761,6 +797,20 @@ pub async fn start_harness(options: HostOptions) -> Harness {
 
     let layout = Arc::new(LayoutStore::load(data_dir.path().join("layout.toml")));
     let pairing = PairingManager::new(options.ttl, SystemTime::now());
+    let chats = options
+        .chats
+        .clone()
+        .unwrap_or_else(deck_host::chats::ChatService::pretend);
+    let alerts = deck_host::alerts::service::AlertService::start_with_github(
+        macros.clone(),
+        chats.clone(),
+        deck_host::connections::store::ConnectionsStore::load(None),
+        Some(
+            options
+                .github
+                .unwrap_or_else(|| std::path::PathBuf::from("/nonexistent-deck-test/gh")),
+        ),
+    );
     let server = Server::new(ServerDeps {
         identity: identity.clone(),
         devices,
@@ -778,9 +828,10 @@ pub async fn start_harness(options: HostOptions) -> Harness {
             deck_host::levels::tools_for(true, media.clone(), input_for_levels.clone())
         }),
         // The pretended chats unless a test gives its own: never this PC's programs.
-        chats: options
-            .chats
-            .unwrap_or_else(deck_host::chats::ChatService::pretend),
+        chats: chats.clone(),
+        alerts: alerts.clone(),
+        // The timers make no sound and show no message in the harness.
+        timers: deck_host::timers::TimerService::quiet(macros.clone()),
         web: options.web.unwrap_or_default(),
     })
     .with_approval_timeout(options.approval_timeout)
@@ -825,9 +876,12 @@ pub async fn start_harness(options: HostOptions) -> Harness {
         media,
         layout,
         input_sink,
+        desktop,
         data_dir,
         pre_paired,
+        also_paired,
         admin,
+        alerts,
         task,
     }
 }

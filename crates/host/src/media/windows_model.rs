@@ -40,15 +40,35 @@ pub const TICKS_PER_MS: i64 = 10_000;
 pub const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 
 /// Known application ids, lowercase and without `.exe`, with their display names.
-const KNOWN_APPS: [(&str, &str); 7] = [
+const KNOWN_APPS: [(&str, &str); 8] = [
     ("spotify", "Spotify"),
     ("chrome", "Chrome"),
     ("msedge", "Edge"),
     ("firefox", "Firefox"),
+    ("308046b0af4a39cb", "Firefox"),
     ("brave", "Brave"),
     ("vlc", "VLC"),
     ("microsoft.zunemusic", "Media Player"),
 ];
+
+/// Browsers whose ids start with their name (lowercase), with their display names.
+const BROWSERS: [(&str, &str); 6] = [
+    ("chrome", "Chrome"),
+    ("msedge", "Edge"),
+    ("brave", "Brave"),
+    ("chromium", "Chromium"),
+    ("vivaldi", "Vivaldi"),
+    ("opera", "Opera"),
+];
+
+/// Web apps Chrome installs, by the id Chrome gives them after `_crx_` (lowercase), with their display names.
+const WEB_APPS: [(&str, &str); 2] = [
+    ("agimnkijcaahngcdmfeangaknmldooml", "YouTube"),
+    ("cinhimbnkkaeohfgghhklpknlkffjgod", "YouTube Music"),
+];
+
+/// Windows shortens a web app's id: the letters in the middle are left out, the first and last eight stay.
+const SHORT_ID_EDGE: usize = 8;
 
 /// `GlobalSystemMediaTransportControlsSessionPlaybackStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,11 +169,17 @@ pub trait VolumeApi: Send + Sync {
     async fn set_mute(&self, muted: bool) -> Result<(), MediaError>;
 }
 
-/// Display name for an app id. Known apps get their product name. Packaged
+/// Display name for an app id. A browser (`Chrome.UserData.Profile1`) or one of
+/// its web apps (`Chrome._crx_...`) gets the browser's name, or the web app's
+/// name when it is a known one. Known apps get their product name. Packaged
 /// ids (`Package_hash!App`) use the part after `!`. Other ids drop `.exe` and
-/// capitalise the first letter.
+/// capitalise the first letter. Only the shown name: the id still controls the player.
 pub fn display_name(app_id: &str) -> String {
-    let app = app_id.trim().rsplit('!').next().unwrap_or("").trim();
+    let id = app_id.trim();
+    if let Some(name) = browser_name(id) {
+        return name;
+    }
+    let app = id.rsplit('!').next().unwrap_or("").trim();
     let stem = strip_exe(app);
     let lower = stem.to_ascii_lowercase();
     if let Some((_, name)) = KNOWN_APPS.iter().find(|(known, _)| *known == lower) {
@@ -163,6 +189,42 @@ pub fn display_name(app_id: &str) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + &stem[first.len_utf8()..],
         None => "Media player".to_string(),
     }
+}
+
+/// The name of a browser, or of one of its web apps, for an id that starts with
+/// a browser's name followed by something other than `.exe`. None for any other id.
+fn browser_name(app_id: &str) -> Option<String> {
+    let lower = app_id.to_ascii_lowercase();
+    let head_end = lower.find(['.', '_']).unwrap_or(lower.len());
+    let (head, tail) = lower.split_at(head_end);
+    let (_, browser) = BROWSERS.iter().find(|(known, _)| *known == head)?;
+    // nothing behind the name, or only `.exe`: the program itself, named by KNOWN_APPS
+    if tail.len() <= 1 || tail == ".exe" {
+        return None;
+    }
+    let Some(at) = tail.find("_crx_") else {
+        return Some((*browser).to_string());
+    };
+    let web_id = tail[at + "_crx_".len()..]
+        .split(['.', '!'])
+        .next()
+        .unwrap_or("");
+    let web = WEB_APPS
+        .iter()
+        .find(|(known, _)| same_short_id(web_id, known));
+    Some(match web {
+        Some((_, name)) => (*name).to_string(),
+        None => (*browser).to_string(),
+    })
+}
+
+/// True when `id` is `known` as Windows shortens it: the same first and last eight letters.
+fn same_short_id(id: &str, known: &str) -> bool {
+    let (id, known) = (id.as_bytes(), known.as_bytes());
+    id.len() >= 2 * SHORT_ID_EDGE
+        && known.len() >= 2 * SHORT_ID_EDGE
+        && id[..SHORT_ID_EDGE] == known[..SHORT_ID_EDGE]
+        && id[id.len() - SHORT_ID_EDGE..] == known[known.len() - SHORT_ID_EDGE..]
 }
 
 fn strip_exe(app: &str) -> &str {
@@ -776,6 +838,53 @@ mod tests {
             display_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"),
             "Media Player"
         );
+    }
+
+    #[test]
+    fn web_apps_of_a_browser_get_their_names() {
+        // the full id Chrome reports for YouTube
+        assert_eq!(
+            display_name("Chrome._crx_agimnkijcaahngcdmfeangaknmldooml"),
+            "YouTube"
+        );
+        // Chrome leaves out letters in the middle of the id: the first and last eight are enough
+        assert_eq!(
+            display_name("Chrome._crx_cinhimbnkkghhklpknlkffjgod"),
+            "YouTube Music"
+        );
+        // the packaged form of the same id ends in `!App`, and the browser rule comes first
+        assert_eq!(
+            display_name("Chrome._crx_agimnkijcaahngcdmfeangaknmldooml!App"),
+            "YouTube"
+        );
+        // any other web app of Chrome or of Edge gets the browser's name
+        assert_eq!(
+            display_name("Chrome._crx_abcdefghijklmnopqrstuvwxyz012345"),
+            "Chrome"
+        );
+        assert_eq!(
+            display_name("Chrome._crx_abcdefghijklmnopqrstuvwxyz012345!App"),
+            "Chrome"
+        );
+        assert_eq!(
+            display_name("msedge._crx_abcdefghijklmnopqrstuvwxyz012345"),
+            "Edge"
+        );
+    }
+
+    #[test]
+    fn browser_profiles_and_firefox_get_the_browser_name() {
+        assert_eq!(display_name("Chrome.UserData.Profile1"), "Chrome");
+        assert_eq!(display_name("308046B0AF4A39CB"), "Firefox");
+        assert_eq!(display_name("Chromium.UserData.Default"), "Chromium");
+        assert_eq!(display_name("vivaldi.exe"), "Vivaldi");
+        assert_eq!(display_name("opera.exe"), "Opera");
+    }
+
+    #[test]
+    fn programs_named_like_a_browser_are_not_browsers() {
+        assert_eq!(display_name("Chromecast.exe"), "Chromecast");
+        assert_eq!(display_name("OperaGX.exe"), "OperaGX");
     }
 
     #[test]

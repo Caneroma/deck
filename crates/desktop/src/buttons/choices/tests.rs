@@ -482,3 +482,16 @@ fn a_stored_one_of_a_few_is_shown_as_one_that_is_not_picked_yet() {
     assert_eq!(of_form(&form), Choice::Few);
     assert!(!CHOICES.iter().any(|info| info.choice == Choice::Few));
 }
+
+#[test]
+fn a_timer_tile_is_the_timer_choice_and_the_choice_makes_a_timer_tile() {
+    let mut form = MacroForm {
+        kind: MacroKind::Timer,
+        ..MacroForm::default()
+    };
+    assert_eq!(of_form(&form), Choice::Timer);
+    assert_eq!(info(Choice::Timer).button, "Timer");
+    assert_eq!(info(Choice::Timer).picture, "timer");
+    to(&mut form, Choice::Timer);
+    assert_eq!(form.kind, MacroKind::Timer);
+}

@@ -14,6 +14,7 @@ pub mod hero_control;
 pub mod hero_few;
 pub mod last;
 pub mod level;
+pub mod limit_pick;
 pub mod look_parts;
 pub mod made;
 pub mod nav;
@@ -93,6 +94,8 @@ pub enum Page {
     WheelLeft(Vec<String>),
     /// "Which program?": the program a volume of one program is for.
     VolumeOf,
+    /// "Which one?": the provider whose AI limits the tile shows.
+    Limits,
 }
 
 /// What the search asked for together with "Press keys".
@@ -247,6 +250,8 @@ pub struct Way {
     pub change: Option<change::Change>,
     /// The field's text is selected when its page opens, so that it is typed over.
     pub select_field: bool,
+    /// The Music tile already on the open deck, when there is one: "Music on your deck" leads to it.
+    pub here: Option<String>,
     /// "In which program?" has just opened: which programs use the mic is read once, then.
     pub mic_wanted: bool,
     /// The web app whose browser was picked for a volume or a mic.
@@ -303,6 +308,7 @@ impl Way {
             focus_path: false,
             change: None,
             select_field: false,
+            here: None,
             mic_wanted: false,
             inside: None,
             name_edit: None,

@@ -10,7 +10,9 @@ use deck_host::config::{DEFAULT_BIND, HostConfig, HostSection};
 use deck_host::devices::DeviceStore;
 use deck_host::discovery;
 use deck_host::identity::HostIdentity;
-use deck_host::input::{InputController, InputSink, MockInputSink, platform_sink};
+use deck_host::input::{
+    InputController, InputSink, MockInputSink, PretendDesktop, platform_desktop, platform_sink,
+};
 use deck_host::layout::LayoutStore;
 use deck_host::macros::starter::{STARTER_TEMPLATE, create_macros_file_if_missing};
 use deck_host::macros::{MacroRegistry, MacroService, MacroSettings, SystemMacroActions, probes};
@@ -163,9 +165,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
 
     let input = if dev {
         let sink: Arc<dyn InputSink> = Arc::new(MockInputSink::new());
-        InputController::new(sink)
+        InputController::new(sink).with_desktop(Arc::new(PretendDesktop::default()))
     } else {
-        InputController::new(platform_sink())
+        InputController::new(platform_sink()).with_desktop(platform_desktop())
     };
     let power: Arc<dyn PowerBackend> = if dev {
         Arc::new(RefusingPowerBackend)
@@ -203,6 +205,29 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let layout = Arc::new(LayoutStore::load(data_dir.join("layout.toml")));
     // A dev host gets the pretended level tools only: never this PC's sound, microphone or brightness.
     let levels = deck_host::levels::tools_for(dev, media.clone(), input.clone());
+    // A dev host rings nothing and shows no message. This PC's timers ring, with no tray to tell through.
+    let timers = if dev {
+        deck_host::timers::TimerService::quiet(macros.clone())
+    } else {
+        let alarm = deck_host::timers::PcAlarm::new(
+            deck_host::timers::ring::this_pc_sound(),
+            Arc::new(deck_host::timers::NoTell),
+        );
+        deck_host::timers::TimerService::new(macros.clone(), Arc::new(alarm))
+    };
+    // A dev host shows pretended chats only: never this PC's programs.
+    let chats = if dev {
+        deck_host::chats::ChatService::pretend()
+    } else {
+        deck_host::chats::ChatService::system()
+    };
+    let alerts = deck_host::alerts::service::AlertService::start(
+        macros.clone(),
+        chats.clone(),
+        deck_host::connections::store::ConnectionsStore::load(Some(
+            data_dir.join(deck_host::connections::store::FILE_NAME),
+        )),
+    );
     let deps = ServerDeps {
         identity: identity.clone(),
         devices,
@@ -216,12 +241,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         layout,
         power,
         levels,
-        // A dev host shows pretended chats only: never this PC's programs.
-        chats: if dev {
-            deck_host::chats::ChatService::pretend()
-        } else {
-            deck_host::chats::ChatService::system()
-        },
+        timers,
+        chats,
+        alerts,
         web: WebConfig::embedded(config.web.enabled),
     };
     let server = Server::new(deps);

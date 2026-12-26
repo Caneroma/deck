@@ -10,9 +10,9 @@ const FAKE_INDEX: &[u8] = b"<!doctype html><title>Fake DrawerDeck</title>";
 const FAKE_SCRIPT: &[u8] = b"window.fake = true;";
 
 fn fake_web(enabled: bool) -> WebConfig {
-    WebConfig {
+    WebConfig::with_assets(
         enabled,
-        assets: vec![
+        vec![
             AssetFile {
                 path: "index.html",
                 mime: "text/html; charset=utf-8",
@@ -24,7 +24,7 @@ fn fake_web(enabled: bool) -> WebConfig {
                 bytes: FAKE_SCRIPT,
             },
         ],
-    }
+    )
 }
 
 async fn web_harness(enabled: bool) -> Harness {
@@ -132,15 +132,16 @@ async fn other_methods_get_405_with_allow() {
 }
 
 #[tokio::test]
-async fn version_json_has_name_version_protocol_and_web_flag_only() {
+async fn version_json_has_name_version_protocol_web_flag_and_build_only() {
     let harness = web_harness(true).await;
     let response = raw_exchange(&harness, &http_head(&harness, "GET", "/version.json", "")).await;
     let (status, head, body) = parse(&response);
     assert_eq!(status, "HTTP/1.1 200 OK");
     assert!(head.contains("Content-Type: application/json; charset=utf-8\r\n"));
     let expected = format!(
-        "{{\"name\":\"DrawerDeck\",\"version\":\"{}\",\"protocol\":1,\"web\":true}}",
-        env!("CARGO_PKG_VERSION")
+        "{{\"name\":\"DrawerDeck\",\"version\":\"{}\",\"protocol\":1,\"web\":true,\"build\":\"{}\"}}",
+        env!("CARGO_PKG_VERSION"),
+        deck_host::web::build_id(&fake_web(true).assets)
     );
     assert_eq!(body, expected.as_bytes());
 }

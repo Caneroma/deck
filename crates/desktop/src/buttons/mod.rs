@@ -11,6 +11,7 @@ mod choices;
 pub(crate) mod controls;
 mod deck;
 mod deck_controls;
+mod deck_media;
 mod deck_panel;
 mod deck_turn;
 mod devices;
@@ -20,6 +21,7 @@ mod edit_model;
 mod edit_parts;
 mod edit_save;
 mod edit_script;
+mod edit_size;
 mod edit_switch;
 mod edit_try;
 mod files;
@@ -27,26 +29,27 @@ mod first;
 mod flight;
 mod grid;
 mod keyboard;
-mod keys;
+pub(crate) mod keys;
 mod levels;
 pub mod model;
 pub mod ops;
 mod overlay;
 mod pages;
-mod places;
+pub(crate) mod places;
 mod program_window;
 mod programs;
 mod show_once;
+mod size_base;
 mod switch_form;
 mod tabs;
-mod way;
+pub(crate) mod way;
 mod way_flow;
 mod widgets;
 #[cfg(test)]
 pub(crate) use edit_parts::look as edit_look_for_test;
 
 use deck_host::macros::MacroKind;
-use deck_host::macros::places::{Grid, Place};
+use deck_host::macros::places::Place;
 use deck_host::macros::{MacroDefinition, MacroStore};
 use deck_protocol::MacroRunState;
 use deck_protocol::{MacroRun, MacroState};
@@ -211,6 +214,9 @@ pub struct ButtonsView {
     pub(crate) all_decks: Option<Rect>,
     pub(crate) tabs: tabs::Tabs,
     pub(crate) keyboard: keyboard::Keyboard,
+    /// The deck before the first press on a size of the chosen button; forgotten when
+    /// another button or deck is chosen, and when the section is left.
+    pub(crate) size_base: Option<size_base::Base>,
     /// The levels of the wheels, sliders and buttons of one of a few: read while the page is shown.
     pub(crate) levels: levels::Levels,
     /// The wheels of the open deck as they were drawn (their bodies), and the scroll the
@@ -235,8 +241,6 @@ pub struct ButtonsView {
     pub(crate) files: files::Files,
     pub(crate) undo: Option<(Undo, f64)>,
     pub(crate) message: Option<Message>,
-    /// The grid that is arranged: the phone's or the tablet's.
-    pub(crate) grid: Grid,
     /// The free place the way's new button was asked for on.
     pub(crate) new_place: Option<Place>,
     /// The buttons the way has added, which decide the tip under the title.
@@ -298,15 +302,6 @@ impl ButtonsView {
         self.made
     }
 
-    /// The grid shown at the last start.
-    pub(crate) fn restore_grid(&mut self, grid: Grid) {
-        self.grid = grid;
-    }
-
-    pub(crate) fn grid(&self) -> Grid {
-        self.grid
-    }
-
     /// The decks without a button, as they were kept from the last start.
     pub(crate) fn restore_empty_decks(&mut self, mut decks: Vec<EmptyDeck>) {
         decks.sort_by_key(|deck| deck.place);
@@ -352,6 +347,14 @@ impl ButtonsView {
         line: &str,
     ) {
         let clock = ui.input(|i| i.time);
+        // Another button or deck chosen forgets the deck a size press started from.
+        let same = self.size_base.as_ref().is_some_and(|base| {
+            self.chosen == Some(Item::Stored(base.id.clone()))
+                && self.open.as_deref() == Some(base.page.as_str())
+        });
+        if !same {
+            self.size_base = None;
+        }
         // The buttons are on the screen: their states are read while they are.
         handles.service.looked_at();
         self.levels.hold(true, runtime);
@@ -482,6 +485,7 @@ impl ButtonsView {
     /// when the section is left or the window closes.
     pub fn leave(&mut self, handles: &MacroHandles) {
         let store = handles.store.as_ref();
+        self.size_base = None;
         self.levels.hold(false, None);
         // A control of a button not stored yet is no longer read once its window is gone.
         self.levels.preview(None);
@@ -535,12 +539,7 @@ impl ButtonsView {
         let ring = self.chosen.is_none() && !self.frame_is_elsewhere(ui);
         self.tab_row(ui, row, snap, store, ring);
 
-        let switch = Rect::from_min_size(
-            pos2(area.left(), row.bottom() + ROW_GAP),
-            vec2(area.width(), crate::look::seg::SMALL_HEIGHT),
-        );
-        ui.scope_builder(UiBuilder::new().max_rect(switch), |ui| self.grid_switch(ui));
-        let mut tray = Rect::from_min_max(pos2(area.left(), switch.bottom() + ROW_GAP), area.max);
+        let mut tray = Rect::from_min_max(pos2(area.left(), row.bottom() + ROW_GAP), area.max);
         if self.bar_showing(ui) {
             let bar_rect = Rect::from_min_size(
                 pos2(area.left(), area.bottom() - BAR_HEIGHT),
@@ -787,7 +786,11 @@ mod edit_tests;
 #[cfg(test)]
 mod grid_tests;
 #[cfg(test)]
+mod media_tests;
+#[cfg(test)]
 mod screen_tests;
+#[cfg(test)]
+mod size_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -27,6 +27,7 @@ use super::switch_form::{self, ProgramFor};
 use super::way::look_parts::{self, Scale};
 use super::way::options;
 use super::way::parts;
+use super::way::results::PROVIDERS;
 use super::way::sentence;
 use super::way::sheet::{self, Say};
 use super::widgets;
@@ -37,6 +38,7 @@ use crate::look::field;
 use crate::look::fonts;
 use crate::look::key::{self, Button, Width};
 use crate::look::list;
+use crate::look::seg::{self, Seg};
 use crate::macros::colour::{SWATCHES, nearest_swatch};
 use crate::macros::model::{MAX_LABEL_CHARS, MacroForm};
 use crate::macros::picture::picture_for;
@@ -350,6 +352,7 @@ impl ButtonsView {
                         }
                         return;
                     }
+                    self.size_row(ui, snap, store);
                     self.card(ui, snap, handles, runtime, saved);
                     if self.outcome(ui, snap, handles, runtime) {
                         ui.add_space(GAP);
@@ -362,14 +365,23 @@ impl ButtonsView {
                     if ui.cursor().top() > top {
                         ui.add_space(GAP);
                     }
-                    let touch = self.name_field(ui);
-                    self.apply_touch(store, snap, touch);
-                    ui.add_space(GAP);
-                    let touch = self.picture_and_colour(ui, store, snap);
-                    self.apply_touch(store, snap, touch);
-                    let touch = self.if_you_want(ui, store, snap);
-                    self.apply_touch(store, snap, touch);
-                    self.more_ways(ui, snap, store);
+                    // A tile that only shows has a name only as an AI limits tile does; so has the timer tile.
+                    let media = matches!(
+                        self.edit.form.kind,
+                        MacroKind::Music | MacroKind::Limits | MacroKind::Timer
+                    );
+                    if self.edit.form.kind != MacroKind::Music {
+                        let touch = self.name_field(ui);
+                        self.apply_touch(store, snap, touch);
+                    }
+                    if !media {
+                        ui.add_space(GAP);
+                        let touch = self.picture_and_colour(ui, store, snap);
+                        self.apply_touch(store, snap, touch);
+                        let touch = self.if_you_want(ui, store, snap);
+                        self.apply_touch(store, snap, touch);
+                        self.more_ways(ui, snap, store);
+                    }
                 });
                 self.scroll_to_keyboard(ui);
             });
@@ -420,14 +432,19 @@ impl ButtonsView {
         };
         // Under the buttons the card keeps 10px, the room of an empty line for
         // "worked": a save puts "Saved" in that room, and the card grows by its line.
+        // A tile that only shows has no buttons under its sentence.
+        let media = matches!(
+            self.edit.form.kind,
+            MacroKind::Music | MacroKind::Limits | MacroKind::Timer
+        );
+        let buttons_height = if media {
+            0.0
+        } else {
+            CARD_BUTTONS_TOP + widgets::BUTTON_HEIGHT
+        };
         let under_buttons = CARD_SAVED_TOP + if saved { SAVED_LINE } else { 0.0 };
-        let height = CARD_TOP
-            + say_height
-            + note_height
-            + CARD_BUTTONS_TOP
-            + widgets::BUTTON_HEIGHT
-            + under_buttons
-            + CARD_TOP;
+        let height =
+            CARD_TOP + say_height + note_height + buttons_height + under_buttons + CARD_TOP;
         let at = row(ui, height);
         ui.painter()
             .rect_filled(at, key::corners(CARD_CORNER), TRAY);
@@ -475,8 +492,8 @@ impl ButtonsView {
             vec2(inner_width, widgets::BUTTON_HEIGHT),
         );
         let running = self.running_script(handles, snap);
-        // A wheel, a slider or one of a few is not pressed, so it has no Try it.
-        let control = matches!(self.edit.form.kind, MacroKind::Level | MacroKind::Few);
+        // A wheel, a slider, one of a few or a tile that only shows is not pressed, so it has no Try it.
+        let control = matches!(self.edit.form.kind, MacroKind::Level | MacroKind::Few) || media;
         let mut child = place(ui, buttons);
         child.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
@@ -495,14 +512,17 @@ impl ButtonsView {
                     _ => {}
                 }
             }
-            let change = Button {
-                picture: Some("pencil-simple"),
-                words: Some("Change"),
-                width: Width::Fit,
-                ..Button::new(Id::NULL.with("buttons-edit-change"), "Change")
-            };
-            if key::button(ui, &change).acted && self.edit.item.is_some() {
-                self.open_way_change(ui.ctx(), handles.store.as_ref(), snap);
+            // A tile that only shows is changed by its own rows, not on a way: no Change.
+            if !media {
+                let change = Button {
+                    picture: Some("pencil-simple"),
+                    words: Some("Change"),
+                    width: Width::Fit,
+                    ..Button::new(Id::NULL.with("buttons-edit-change"), "Change")
+                };
+                if key::button(ui, &change).acted && self.edit.item.is_some() {
+                    self.open_way_change(ui.ctx(), handles.store.as_ref(), snap);
+                }
             }
         });
         if saved {
@@ -570,6 +590,43 @@ impl ButtonsView {
     }
 
     /// The fields of the choice, and what they ask for.
+    /// "Program": which provider's limits an AI limits tile shows, one of three.
+    fn provider_row(&mut self, ui: &mut Ui, snap: &Snapshot, store: &MacroStore) {
+        edit_parts::label(ui, "Program");
+        let current = PROVIDERS
+            .iter()
+            .position(|(id, ..)| Some(*id) == self.edit.form.limits.as_deref())
+            .unwrap_or(0);
+        let names: Vec<&str> = PROVIDERS.iter().map(|(_, name, ..)| *name).collect();
+        let at = row(ui, seg::SMALL_HEIGHT);
+        let picked = seg::seg_small(
+            &mut place(ui, at),
+            &Seg {
+                id: Id::NULL.with("buttons-edit-limits"),
+                items: &names,
+                chosen: current,
+                enabled: true,
+                width: at.width(),
+                // Each name keeps 10 points at each side: the three words are not near the edges.
+                beside: 10.0,
+            },
+        );
+        if let Some(index) = picked
+            && index != current
+        {
+            self.edit.form.limits = Some(PROVIDERS[index].0.to_string());
+            self.apply_touch(
+                store,
+                snap,
+                Touch {
+                    typed: false,
+                    now: true,
+                    left: false,
+                },
+            );
+        }
+    }
+
     fn fields(&mut self, ui: &mut Ui, snap: &Snapshot, store: &MacroStore) {
         // "Show it once" watches the programs of this list: it is read before
         // anybody asks for that.
@@ -586,6 +643,9 @@ impl ButtonsView {
         };
         let (touch, wish) = edit_fields::show(ui, &mut self.edit, &mut around);
         self.apply_touch(store, snap, touch);
+        if self.edit.form.kind == MacroKind::Limits {
+            self.provider_row(ui, snap, store);
+        }
         let Some(item) = self.edit.item.clone() else {
             return;
         };

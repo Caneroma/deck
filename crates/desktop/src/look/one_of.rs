@@ -69,6 +69,22 @@ fn corners(index: usize, count: usize) -> CornerRadius {
     }
 }
 
+/// One line of `text` in `room` points: what does not fit ends with "…".
+fn one_line(
+    painter: &Painter,
+    text: &str,
+    font: eframe::egui::FontId,
+    colour: Color32,
+    room: f32,
+) -> std::sync::Arc<eframe::egui::Galley> {
+    let mut job =
+        eframe::egui::text::LayoutJob::simple(text.to_owned(), font, colour, room.max(0.0));
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    painter.layout_job(job)
+}
+
 /// Where an output's lamp stands: the top right of its face, as a deck key's lamp does.
 fn lamp_at(face: Rect) -> Rect {
     Rect::from_min_size(
@@ -106,23 +122,29 @@ pub fn paint(painter: &Painter, body: Rect, tint: Tint, pieces: &[Piece]) {
         );
         super::key::picture(painter, picture_at, piece.picture, PICTURE, picture_colour);
         // The name, and under it the state in words, as a deck key shows its second line.
-        painter.text(
-            pos2(place.left() + 11.0, place.bottom() - 8.0 - WORD_LINE),
-            Align2::LEFT_BOTTOM,
-            piece.name,
-            fonts::medium(NAME),
+        // Each is one line that stays inside its output, what does not fit ends with "…".
+        let inside = painter.with_clip_rect(place);
+        let room = place.width() - 2.0 * 11.0;
+        let name_line = one_line(painter, piece.name, fonts::medium(NAME), ink, room);
+        let word_colour = if piece.chosen || piece.gone {
+            ink
+        } else {
+            SOFT
+        };
+        let word_line = one_line(painter, piece.word, fonts::text(WORD), word_colour, room);
+        let name_bottom = place.bottom() - 8.0 - WORD_LINE;
+        inside.galley(
+            pos2(place.left() + 11.0, name_bottom - name_line.size().y),
+            name_line,
             ink,
         );
-        painter.text(
-            pos2(place.left() + 11.0, place.bottom() - 8.0),
-            Align2::LEFT_BOTTOM,
-            piece.word,
-            fonts::text(WORD),
-            if piece.chosen || piece.gone {
-                ink
-            } else {
-                SOFT
-            },
+        inside.galley(
+            pos2(
+                place.left() + 11.0,
+                place.bottom() - 8.0 - word_line.size().y,
+            ),
+            word_line,
+            word_colour,
         );
         if !piece.gone {
             let lamp = if piece.chosen { Lamp::On } else { Lamp::Off };
@@ -295,5 +317,29 @@ mod tests {
     fn no_outputs_means_no_places() {
         let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 84.0));
         assert!(segments(body, 0).is_empty());
+    }
+
+    #[test]
+    fn a_name_that_does_not_fit_its_output_stays_on_one_line_and_ends_with_dots() {
+        let ctx = eframe::egui::Context::default();
+        let mut fonts = eframe::egui::FontDefinitions::default();
+        fonts::add_to(&mut fonts);
+        ctx.set_fonts(fonts);
+        let mut result = (0, String::new());
+        let mut output = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+            let line = one_line(
+                ui.painter(),
+                "Not connected at all",
+                fonts::text(13.0),
+                TEXT,
+                60.0,
+            );
+            let shown: String = line.rows[0].glyphs.iter().map(|g| g.chr).collect();
+            result = (line.rows.len(), shown);
+        });
+        output.textures_delta.clear();
+        assert_eq!(result.0, 1, "{result:?}");
+        assert!(result.1.ends_with('…'), "{result:?}");
+        assert!(result.1.len() < "Not connected at all".len(), "{result:?}");
     }
 }

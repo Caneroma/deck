@@ -465,3 +465,27 @@ test("a device the PC no longer knows is 'removed' when it signs in", async () =
   socket.serverSend(serverFrame({ authResult: { ok: false, grantedScopes: [], reason: "", serverTimeMs: 0 } }));
   assert.deepEqual(failedReasons(events), ["removed"]);
 });
+
+test("a Disconnect on the PC ends the link with 4001: no timer, no retry, and only connectPaired connects", async () => {
+  const { conn, events, clock, socket } = await readyConnection();
+  socket.serverClose(4001);
+  assert.deepEqual(lastStatus(events), ["failed", "Disconnected on the PC."]);
+  assert.equal(conn.getStatus().disconnectedOnPc, true);
+  const sockets = FakeSocket.instances.length;
+  clock.advance(10 * 60 * 1000);
+  conn.retryNow();
+  assert.equal(FakeSocket.instances.length, sockets, "no timer and no retry");
+  assert.equal(conn.getStatus().status, "failed");
+  conn.connectPaired(IDENTITY);
+  assert.equal(FakeSocket.instances.length, sockets + 1, "Connect again connects");
+  assert.equal(conn.getStatus().disconnectedOnPc, false);
+});
+
+test("a new pairing after a Disconnect on the PC is an explicit act and opens a socket", async () => {
+  const { conn, socket } = await readyConnection();
+  socket.serverClose(4001);
+  const sockets = FakeSocket.instances.length;
+  conn.pair(TOKEN, "Browser");
+  assert.equal(FakeSocket.instances.length, sockets + 1);
+  assert.equal(conn.getStatus().disconnectedOnPc, false);
+});

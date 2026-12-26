@@ -34,6 +34,8 @@ const COUNTED_FOR: Duration = Duration::from_secs(60);
 const STOPPED: &str = "Stopped";
 const LEVEL_NOT_RUN: &str = "A level is turned with a wheel or a slider, not run";
 const FEW_NOT_RUN: &str = "One of a few is chosen, not run";
+const TILE_NOT_RUN: &str = "A tile shows what it reads, it is not run";
+const TIMER_NOT_RUN: &str = "A timer is set on its tile, not run";
 
 const PRESS_FAILED: &str = "Couldn't press the keys on this PC";
 const OPEN_LINK_FAILED: &str = "Couldn't open the link on this PC";
@@ -751,6 +753,12 @@ impl MacroService {
         if definition.kind == MacroKind::Few {
             return Err(MacroError::InvalidConfig(FEW_NOT_RUN.to_string()));
         }
+        if matches!(definition.kind, MacroKind::Music | MacroKind::Limits) {
+            return Err(MacroError::InvalidConfig(TILE_NOT_RUN.to_string()));
+        }
+        if definition.kind == MacroKind::Timer {
+            return Err(MacroError::InvalidConfig(TIMER_NOT_RUN.to_string()));
+        }
         let definition = definition.press_now(on);
         let for_off = on
             && definition
@@ -1034,6 +1042,19 @@ async fn execute_run(
             output_tail: String::new(),
             error: FEW_NOT_RUN.to_string(),
         },
+        // A tile only shows: `start` refuses it before a run begins.
+        MacroKind::Music | MacroKind::Limits => RunOutcome {
+            state: MacroRunState::Failed,
+            exit_code: None,
+            output_tail: String::new(),
+            error: TILE_NOT_RUN.to_string(),
+        },
+        MacroKind::Timer => RunOutcome {
+            state: MacroRunState::Failed,
+            exit_code: None,
+            output_tail: String::new(),
+            error: TIMER_NOT_RUN.to_string(),
+        },
     };
     // What the press changed is read before the run is said to have ended, so
     // that both are told together.
@@ -1132,11 +1153,17 @@ fn appimage_variables(exe: Option<&Path>, appdir: Option<&Path>) -> &'static [&'
     }
 }
 
-/// The environment the PC had, with the button's own values on top.
-fn set_environment(command: &mut Command, env: &BTreeMap<String, String>) {
+/// The AppImage's variables this app must not pass on to a program it starts.
+pub(crate) fn variables_not_passed_on() -> &'static [&'static str] {
     let exe = std::env::current_exe().ok();
     let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
-    for name in appimage_variables(exe.as_deref(), appdir.as_deref()) {
+    appimage_variables(exe.as_deref(), appdir.as_deref())
+}
+
+/// The environment the PC had, with the button's own values on top. The programs of the
+/// buttons and the player of a timer's sound get it alike.
+pub(crate) fn set_environment(command: &mut Command, env: &BTreeMap<String, String>) {
+    for name in variables_not_passed_on() {
         command.env_remove(name);
     }
     command.envs(env);

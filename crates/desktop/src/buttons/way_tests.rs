@@ -11,8 +11,10 @@ mod flight;
 mod keyboard_once;
 mod last;
 mod levels;
+mod media;
 mod option_way;
 mod script_way;
+mod timer;
 mod way;
 
 use std::path::PathBuf;

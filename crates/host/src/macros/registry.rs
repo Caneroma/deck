@@ -15,6 +15,7 @@ use super::script::{Interpreter, MAX_SCRIPT_BYTES};
 use super::switch::{self, Press, Switch, When};
 use super::writer::write_definitions;
 use crate::input::validate_key;
+use crate::usage;
 
 pub(super) const DEFAULT_COLOR: &str = "#5EEAD4";
 /// A program's button was once given this limit whether it was wanted or not,
@@ -26,7 +27,7 @@ const MAX_TIMEOUT_SECS: u64 = 3600;
 const MAX_HOTKEY_ENTRIES: usize = 5;
 const MAX_URL_BYTES: usize = 2048;
 
-const ALLOWED_FIELDS: [&str; 26] = [
+const ALLOWED_FIELDS: [&str; 27] = [
     "id",
     "label",
     "description",
@@ -53,6 +54,7 @@ const ALLOWED_FIELDS: [&str; 26] = [
     "level",
     "few",
     "place",
+    "limits",
 ];
 
 /// What a macro does when it runs. `Command` is the default and runs an
@@ -75,6 +77,12 @@ pub enum MacroKind {
     Level,
     /// A button that chooses one of a few outputs of the sound system.
     Few,
+    /// The Music tile: the music bar's cover, title and buttons, 4 by 2.
+    Music,
+    /// The AI limits tile: a provider's periods, 2 by 1. It only shows.
+    Limits,
+    /// The timer tile: 1 by 1. Set, stopped and rung by the PC's timers, never run.
+    Timer,
 }
 
 impl MacroKind {
@@ -90,6 +98,9 @@ impl MacroKind {
             Self::Sleep => "sleep",
             Self::Level => "level",
             Self::Few => "few",
+            Self::Music => "music",
+            Self::Limits => "limits",
+            Self::Timer => "timer",
         }
     }
 }
@@ -164,6 +175,9 @@ pub struct MacroDefinition {
     /// The table `[macros.few]` of a `Few` button: the outputs it chooses from.
     #[serde(default)]
     pub few: Option<FewSpec>,
+    /// The provider whose AI limits a `Limits` button shows: `claude`, ...
+    #[serde(default)]
+    pub limits: Option<String>,
     /// The table `[macros.place]`: where the button was put in the phone's and
     /// the tablet's grid.
     #[serde(skip)]
@@ -239,8 +253,11 @@ impl MacroDefinition {
         }
         Macro {
             // Where it stands depends on its deck: `places::tell` writes it.
+            place: None,
             phone_place: None,
             tablet_place: None,
+            wide: 0,
+            high: 0,
             is_switch: way.is_some(),
             on_word: on_word.to_string(),
             off_word: off_word.to_string(),
@@ -258,6 +275,7 @@ impl MacroDefinition {
             control: self.control() as i32,
             blind: self.blind(),
             choices: self.few.as_ref().map_or_else(Vec::new, few::choices),
+            limits_of: self.limits.clone().unwrap_or_default(),
         }
     }
 
@@ -266,6 +284,12 @@ impl MacroDefinition {
     pub fn control(&self) -> Control {
         if self.few.is_some() {
             return Control::OneOfAFew;
+        }
+        match self.kind {
+            MacroKind::Music => return Control::Music,
+            MacroKind::Limits => return Control::Limits,
+            MacroKind::Timer => return Control::Timer,
+            _ => {}
         }
         match self.level.as_ref() {
             Some(spec) => match (spec.of, spec.how) {
@@ -447,6 +471,9 @@ fn parse_definition(index: usize, table: &Table) -> Result<MacroDefinition, Macr
             "sleep" => MacroKind::Sleep,
             "level" => MacroKind::Level,
             "few" => MacroKind::Few,
+            "music" => MacroKind::Music,
+            "limits" => MacroKind::Limits,
+            "timer" => MacroKind::Timer,
             "restart" | "poweroff" | "shutdown" => {
                 return Err(context.error(
                     "a button can lock or put the PC to sleep; restart and turn off are not available as buttons",
@@ -454,7 +481,7 @@ fn parse_definition(index: usize, table: &Table) -> Result<MacroDefinition, Macr
             }
             _ => {
                 return Err(context.error(
-                    "field 'kind' must be mic, sound, lock, sleep, level, few, command, hotkey, url, or script",
+                    "field 'kind' must be mic, sound, lock, sleep, level, few, music, limits, timer, command, hotkey, url, or script",
                 ));
             }
         },
@@ -548,6 +575,11 @@ fn parse_definition(index: usize, table: &Table) -> Result<MacroDefinition, Macr
         }
         Some(_) => return Err(context.error("field 'few' must be a table")),
     };
+    let limits = match table.get("limits") {
+        None => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => return Err(context.error("field 'limits' must be a string")),
+    };
     let command = string_field(table, "command", "", &context)?;
     let args = match table.get("args") {
         None => Vec::new(),
@@ -637,6 +669,7 @@ fn parse_definition(index: usize, table: &Table) -> Result<MacroDefinition, Macr
         of,
         level,
         few,
+        limits,
         place,
     })
 }
@@ -646,6 +679,7 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
     match kind {
         MacroKind::Level => &[
             "few",
+            "limits",
             "command",
             "args",
             "cwd",
@@ -663,6 +697,7 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
         ],
         MacroKind::Few => &[
             "level",
+            "limits",
             "command",
             "args",
             "cwd",
@@ -681,6 +716,7 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
         MacroKind::Command => &[
             "level",
             "few",
+            "limits",
             "keys",
             "url",
             "interpreter",
@@ -693,6 +729,7 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
         MacroKind::Hotkey => &[
             "level",
             "few",
+            "limits",
             "command",
             "args",
             "cwd",
@@ -706,6 +743,7 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
         MacroKind::Url => &[
             "level",
             "few",
+            "limits",
             "hold",
             "command",
             "args",
@@ -719,12 +757,13 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
             "of",
         ],
         MacroKind::Script => &[
-            "level", "few", "command", "args", "cwd", "env", "keys", "url", "device", "hold", "to",
-            "of",
+            "level", "few", "limits", "command", "args", "cwd", "env", "keys", "url", "device",
+            "hold", "to", "of",
         ],
         MacroKind::Mic => &[
             "level",
             "few",
+            "limits",
             "hold",
             "command",
             "args",
@@ -739,6 +778,7 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
         MacroKind::Sound => &[
             "level",
             "few",
+            "limits",
             "hold",
             "command",
             "args",
@@ -751,9 +791,67 @@ fn kind_forbidden_fields(kind: MacroKind) -> &'static [&'static str] {
             "to",
             "of",
         ],
+        MacroKind::Music => &[
+            "level",
+            "few",
+            "limits",
+            "command",
+            "args",
+            "cwd",
+            "env",
+            "keys",
+            "url",
+            "interpreter",
+            "script",
+            "device",
+            "hold",
+            "switch",
+            "to",
+            "of",
+            "timeout_secs",
+        ],
+        MacroKind::Limits => &[
+            "level",
+            "few",
+            "command",
+            "args",
+            "cwd",
+            "env",
+            "keys",
+            "url",
+            "interpreter",
+            "script",
+            "device",
+            "hold",
+            "switch",
+            "to",
+            "of",
+            "timeout_secs",
+        ],
+        MacroKind::Timer => &[
+            "level",
+            "few",
+            "limits",
+            "command",
+            "args",
+            "cwd",
+            "env",
+            "keys",
+            "url",
+            "interpreter",
+            "script",
+            "icon",
+            "device",
+            "hold",
+            "switch",
+            "to",
+            "of",
+            "timeout_secs",
+        ],
         MacroKind::Lock | MacroKind::Sleep => &[
             "level",
             "few",
+            "limits",
             "hold",
             "command",
             "args",
@@ -859,6 +957,17 @@ fn validate_definition(
             "a button that picks an output cannot ask first: remove 'confirm'",
         ));
     }
+    if matches!(
+        definition.kind,
+        MacroKind::Music | MacroKind::Limits | MacroKind::Timer
+    ) && definition.confirm
+    {
+        return Err(invalid(
+            index,
+            raw_id,
+            "a tile cannot ask first: remove 'confirm'",
+        ));
+    }
     if definition.hold && definition.confirm {
         return Err(invalid(
             index,
@@ -903,6 +1012,30 @@ fn validate_definition(
         }
         // Nothing to check: a lock or a sleep takes no words of its own.
         MacroKind::Lock | MacroKind::Sleep => {}
+        // The Music tile reads the music bar's player: nothing to check here.
+        MacroKind::Music => {}
+        // A timer's length and name come from the device that sets it, not from the file.
+        MacroKind::Timer => {}
+        MacroKind::Limits => match &definition.limits {
+            Some(provider) if usage::PROVIDER_IDS.contains(&provider.as_str()) => {}
+            Some(_) => {
+                return Err(invalid(
+                    index,
+                    raw_id,
+                    &format!(
+                        "field 'limits' must be a provider: {}",
+                        usage::PROVIDER_IDS.join(", ")
+                    ),
+                ));
+            }
+            None => {
+                return Err(invalid(
+                    index,
+                    raw_id,
+                    "field 'limits' is required for kind 'limits'",
+                ));
+            }
+        },
         MacroKind::Level => match &definition.level {
             Some(spec) => {
                 // The table is checked again here, for a definition made in code.
@@ -994,6 +1127,7 @@ fn field_for_other_kind(definition: &MacroDefinition) -> Option<&'static str> {
             "of" => definition.of.is_some(),
             "level" => definition.level.is_some(),
             "few" => definition.few.is_some(),
+            "limits" => definition.limits.is_some(),
             _ => false,
         })
 }

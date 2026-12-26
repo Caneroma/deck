@@ -607,3 +607,67 @@ fn a_one_of_a_few_state_keeps_its_chosen_output_and_the_outputs_not_there() {
     .unwrap();
     assert!(older.gone.is_empty());
 }
+
+/// A PC with a battery and a graphics card of its own keeps every power reading on the wire.
+#[test]
+fn system_snapshot_power_readings_roundtrip() {
+    let power = PowerReadings {
+        processor_watts: Some(14.5),
+        graphics_watts: Some(0.0),
+        graphics_asleep: false,
+        battery: Some(BatteryReading {
+            percent: 62.0,
+            state: BatteryState::Discharging as i32,
+            watts: Some(18.25),
+            seconds_left: Some(4_800),
+            health_percent: Some(88.0),
+        }),
+    };
+    let original = SystemSnapshot {
+        power: Some(power),
+        ..SystemSnapshot::default()
+    };
+    let decoded = SystemSnapshot::decode(original.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decoded, original);
+    assert_eq!(decoded.power, Some(power));
+}
+
+/// A desktop has no battery: the battery is absent on the wire, and a sleeping card says so
+/// without a watt figure.
+#[test]
+fn a_desktop_snapshot_has_no_battery_and_an_asleep_card_has_no_watts() {
+    let original = SystemSnapshot {
+        power: Some(PowerReadings {
+            processor_watts: Some(42.0),
+            graphics_watts: None,
+            graphics_asleep: true,
+            battery: None,
+        }),
+        ..SystemSnapshot::default()
+    };
+    let decoded = SystemSnapshot::decode(original.encode_to_vec().as_slice()).unwrap();
+    let power = decoded.power.expect("power readings are sent");
+    assert!(power.battery.is_none());
+    assert!(power.graphics_asleep);
+    assert_eq!(power.graphics_watts, None);
+}
+
+/// A host of the earlier version sends no power field at all, and a page reads that as "no power".
+#[test]
+fn a_snapshot_from_an_earlier_host_has_no_power() {
+    let earlier = SystemSnapshot {
+        hostname: "studio-pc".into(),
+        ..SystemSnapshot::default()
+    };
+    let decoded = SystemSnapshot::decode(earlier.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decoded.power, None);
+}
+
+#[test]
+fn battery_state_values_match_wire_contract() {
+    assert_eq!(BatteryState::Unspecified as i32, 0);
+    assert_eq!(BatteryState::Charging as i32, 1);
+    assert_eq!(BatteryState::Discharging as i32, 2);
+    assert_eq!(BatteryState::Full as i32, 3);
+    assert_eq!(BatteryState::Idle as i32, 4);
+}

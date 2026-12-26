@@ -21,6 +21,9 @@ pub struct ClaudeAdapter {
     client: reqwest::Client,
 }
 
+/// The id this provider gives itself: the AI limits button names it.
+pub const PROVIDER_ID: &str = "claude";
+
 impl ClaudeAdapter {
     pub fn new(credentials_path: PathBuf, api_url: String, poll_interval: Duration) -> Self {
         Self {
@@ -77,7 +80,7 @@ struct OAuthBlock {
 #[async_trait]
 impl UsageAdapter for ClaudeAdapter {
     fn provider_id(&self) -> &'static str {
-        "claude"
+        PROVIDER_ID
     }
 
     fn display_name(&self) -> &'static str {

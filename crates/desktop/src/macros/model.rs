@@ -99,6 +99,9 @@ pub struct MacroForm {
     /// The table `[macros.few]` of a button of one of a few. Kept as it is, so
     /// that a change made in the window does not drop its outputs.
     pub few: Option<FewSpec>,
+    /// The provider an AI limits tile shows. Kept as it is, so that a change made
+    /// in the window does not drop it.
+    pub limits: Option<String>,
     /// Where the button stands in the grids, kept on save.
     pub place: Placed,
 }
@@ -131,6 +134,7 @@ impl Default for MacroForm {
             of: None,
             level: None,
             few: None,
+            limits: None,
             place: Placed::default(),
         }
     }
@@ -167,6 +171,7 @@ impl MacroForm {
             of: definition.of.clone(),
             level: definition.level.clone(),
             few: definition.few.clone(),
+            limits: definition.limits.clone(),
             place: definition.place,
         }
     }
@@ -211,6 +216,7 @@ impl MacroForm {
             of: None,
             level: None,
             few: None,
+            limits: None,
             place: self.place,
         };
         match self.kind {
@@ -240,6 +246,8 @@ impl MacroForm {
             MacroKind::Lock | MacroKind::Sleep => {}
             MacroKind::Level => definition.level = self.level.clone(),
             MacroKind::Few => definition.few = self.few.clone(),
+            MacroKind::Limits => definition.limits = self.limits.clone(),
+            MacroKind::Music | MacroKind::Timer => {}
         }
         definition
     }
@@ -306,7 +314,11 @@ impl MacroForm {
 
         match self.kind {
             // The level's or the outputs' own table is checked by the host validator below.
-            MacroKind::Level | MacroKind::Few => {}
+            MacroKind::Level
+            | MacroKind::Few
+            | MacroKind::Music
+            | MacroKind::Limits
+            | MacroKind::Timer => {}
             MacroKind::Command => match split_line(&self.program) {
                 Err(message) => add(Field::Program, message),
                 Ok(words) if words.first().is_none_or(String::is_empty) => {

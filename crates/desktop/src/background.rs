@@ -121,6 +121,8 @@ pub struct Calls {
     pub quit: bool,
     /// A device asked to connect.
     pub request: bool,
+    /// The icon's menu asked for the window at Devices.
+    pub devices: bool,
     /// The host could not start, or stopped.
     pub failed: bool,
 }
@@ -234,6 +236,7 @@ mod tests {
         open: false,
         quit: false,
         request: false,
+        devices: false,
         failed: false,
     };
 
@@ -271,6 +274,7 @@ mod tests {
             open: true,
             quit: true,
             request: true,
+            devices: false,
             failed: true,
         };
         assert_eq!(hidden_step(all, Ready, false), Next::Quit);

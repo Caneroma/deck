@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use deck_host::macros::places::Place;
+use deck_host::macros::tiles::Size;
 use deck_host::macros::{
     MacroDefinition, MacroError, MacroRegistry, MacroService, MacroSettings, MacroStore,
 };
@@ -677,4 +679,234 @@ fn remove_many_that_cannot_be_written_changes_neither_the_file_nor_the_catalog()
     );
     assert_eq!(std::fs::read_to_string(&fixture.path).expect("file"), PAGED);
     assert_eq!(fixture.service.definitions(), before);
+}
+
+/// Old places only, as the owner's file has them: nothing of the tile form yet.
+const OLD_PLACES: &str = r#"
+[[macros]]
+id = "a1"
+label = "A1"
+group = "Work"
+command = "sh"
+args = ["-c", "printf a1"]
+[macros.place]
+phone = [0, 1]
+
+[[macros]]
+id = "b1"
+label = "B1"
+group = "Work"
+command = "sh"
+args = ["-c", "printf b1"]
+
+[[macros]]
+id = "wheel"
+label = "Wheel"
+group = "Work"
+kind = "level"
+[macros.level]
+of = "pc"
+how = "wheel"
+"#;
+
+fn tile(id: &str, at: (u32, u32), size: (u32, u32)) -> (String, Place, Size) {
+    (
+        id.to_string(),
+        Place::new(at.0, at.1),
+        Size::new(size.0, size.1),
+    )
+}
+
+fn copy_before_tiles(path: &Path) -> PathBuf {
+    path.with_file_name("macros-before-tiles.toml")
+}
+
+#[test]
+fn set_tiles_writes_each_place_and_only_a_size_that_is_not_the_normal_one() {
+    let fixture = fixture(OLD_PLACES);
+    fixture
+        .store
+        .set_tiles(&[
+            tile("a1", (0, 0), (1, 1)),
+            tile("b1", (1, 0), (2, 2)),
+            tile("wheel", (2, 0), (2, 1)),
+        ])
+        .expect("tiles written");
+    let read = MacroRegistry::load(&fixture.path).expect("file loads");
+    let placed: Vec<_> = read
+        .macros()
+        .iter()
+        .map(|d| (d.id.as_str(), d.place.at, d.place.size, d.place.phone))
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            ("a1", Some(Place::new(0, 0)), None, None),
+            ("b1", Some(Place::new(1, 0)), Some(Size::new(2, 2)), None),
+            ("wheel", Some(Place::new(2, 0)), None, None),
+        ]
+    );
+    let text = std::fs::read_to_string(&fixture.path).expect("file");
+    assert_eq!(text.matches("size = ").count(), 1, "{text}");
+    assert!(!text.contains("phone = "), "{text}");
+}
+
+#[test]
+fn set_tiles_takes_the_old_places_of_every_button_of_the_deck_and_keeps_the_others() {
+    const TWO_DECKS: &str = r#"
+[[macros]]
+id = "a1"
+label = "A1"
+group = "Work"
+command = "sh"
+args = ["-c", "printf a1"]
+[macros.place]
+phone = [0, 1]
+tablet = [0, 2]
+
+[[macros]]
+id = "b1"
+label = "B1"
+group = "Work"
+command = "sh"
+args = ["-c", "printf b1"]
+[macros.place]
+tablet = [3, 3]
+
+[[macros]]
+id = "home"
+label = "Home"
+group = "Home"
+command = "sh"
+args = ["-c", "printf home"]
+[macros.place]
+phone = [1, 0]
+tablet = [1, 1]
+"#;
+    let fixture = fixture(TWO_DECKS);
+    fixture
+        .store
+        .set_tiles(&[tile("a1", (0, 0), (1, 1)), tile("b1", (1, 0), (1, 1))])
+        .expect("tiles written");
+    let read = MacroRegistry::load(&fixture.path).expect("file loads");
+    let places: Vec<_> = read
+        .macros()
+        .iter()
+        .map(|d| (d.id.as_str(), d.place.phone, d.place.tablet))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("a1", None, None),
+            ("b1", None, None),
+            ("home", Some(Place::new(1, 0)), Some(Place::new(1, 1))),
+        ],
+        "the deck written to loses its old places in the same write; another deck keeps them"
+    );
+    assert_eq!(
+        std::fs::read_to_string(copy_before_tiles(&fixture.path)).expect("copy"),
+        TWO_DECKS,
+        "the kept copy has the old places"
+    );
+}
+
+#[test]
+fn set_tiles_refuses_an_unknown_id_or_a_size_the_button_does_not_have_and_writes_nothing() {
+    let fixture = fixture(OLD_PLACES);
+    let unknown = fixture
+        .store
+        .set_tiles(&[tile("a1", (0, 0), (1, 1)), tile("nope", (1, 0), (1, 1))]);
+    assert!(matches!(unknown, Err(MacroError::NotFound(_))));
+    let wrong_size = fixture.store.set_tiles(&[tile("wheel", (2, 0), (1, 1))]);
+    assert!(matches!(wrong_size, Err(MacroError::InvalidConfig(_))));
+    assert_eq!(
+        std::fs::read_to_string(&fixture.path).expect("file"),
+        OLD_PLACES
+    );
+    assert!(!copy_before_tiles(&fixture.path).exists());
+    assert!(fixture.store.list().iter().all(|d| d.place.at.is_none()));
+}
+
+#[test]
+fn the_first_tile_change_copies_the_file_once_to_macros_before_tiles() {
+    let fixture = fixture(OLD_PLACES);
+    fixture
+        .store
+        .set_tiles(&[tile("a1", (0, 0), (1, 1))])
+        .expect("first change");
+    let copy = copy_before_tiles(&fixture.path);
+    assert_eq!(std::fs::read_to_string(&copy).expect("copy"), OLD_PLACES);
+    fixture
+        .store
+        .set_tiles(&[tile("b1", (1, 0), (2, 2))])
+        .expect("second change");
+    assert_eq!(std::fs::read_to_string(&copy).expect("copy"), OLD_PLACES);
+}
+
+#[test]
+fn an_existing_copy_before_tiles_is_never_written_over() {
+    let fixture = fixture(OLD_PLACES);
+    let copy = copy_before_tiles(&fixture.path);
+    std::fs::write(&copy, "kept by hand\n").expect("write copy");
+    fixture
+        .store
+        .set_tiles(&[tile("a1", (0, 0), (1, 1))])
+        .expect("change");
+    assert_eq!(
+        std::fs::read_to_string(&copy).expect("copy"),
+        "kept by hand\n"
+    );
+}
+
+/// When the copy cannot be made, nothing is written and the error is told.
+#[cfg(unix)]
+#[test]
+fn if_the_copy_cannot_be_made_nothing_is_written_and_the_error_is_told() {
+    let fixture = fixture(OLD_PLACES);
+    let elsewhere = fixture.path.with_file_name("nowhere.toml");
+    std::os::unix::fs::symlink(&elsewhere, copy_before_tiles(&fixture.path)).expect("link");
+    let result = fixture.store.set_tiles(&[tile("a1", (0, 0), (1, 1))]);
+    assert!(matches!(result, Err(MacroError::InvalidConfig(_))));
+    assert_eq!(
+        std::fs::read_to_string(&fixture.path).expect("file"),
+        OLD_PLACES
+    );
+    assert!(!elsewhere.exists(), "the link was not followed");
+    assert!(fixture.store.list().iter().all(|d| d.place.at.is_none()));
+}
+
+/// Reading a file with old places never writes it.
+#[test]
+fn reading_a_file_with_old_places_writes_nothing() {
+    let fixture = fixture(OLD_PLACES);
+    let loaded = MacroRegistry::load(&fixture.path).expect("loads");
+    assert_eq!(loaded.macros().len(), 3);
+    fixture.store.reload_from_file().expect("reload");
+    let _ = fixture.store.list();
+    assert_eq!(
+        std::fs::read_to_string(&fixture.path).expect("file"),
+        OLD_PLACES
+    );
+    assert!(!copy_before_tiles(&fixture.path).exists());
+    assert!(!sibling(&fixture.path, ".bak").exists());
+}
+
+/// A copy takes no place of what it copies, but keeps its size.
+#[test]
+fn a_copy_keeps_its_size_and_takes_no_place() {
+    let fixture = fixture(OLD_PLACES);
+    fixture
+        .store
+        .set_tiles(&[tile("b1", (1, 0), (2, 2))])
+        .expect("tiles written");
+    let copy_id = fixture.store.duplicate("b1").expect("copied");
+    let copy = fixture
+        .store
+        .list()
+        .into_iter()
+        .find(|d| d.id == copy_id)
+        .expect("copy listed");
+    assert_eq!(copy.place.size, Some(Size::new(2, 2)));
+    assert_eq!(copy.place.at, None);
+    assert_eq!(copy.place.phone, None);
 }

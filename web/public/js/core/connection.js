@@ -27,6 +27,10 @@ export const REQUESTED_SCOPES = [
 ];
 
 const NONCE_BYTES = 32;
+// The close code of a connection that the PC ended with Disconnect. The page then stays off until
+// somebody asks for it: "Connect again" or a load of the page (docs/protocol.md).
+export const CLOSE_DISCONNECTED_ON_PC = 4001;
+const DISCONNECTED_TEXT = "Disconnected on the PC.";
 const DENIED_BY_HOST = "Denied on host";
 const NOT_APPROVED = "The PC did not approve this browser.";
 const PROTOCOL_TEXT = "The PC sent something this browser does not understand.";
@@ -96,6 +100,8 @@ export function createConnection(options = {}) {
   let watchDueAt = 0;
   let heardAt = 0;
   let pingSentAt = null;
+  // Set by Disconnect on the PC; only connectPaired and pair clear it, never a timer or a network event.
+  let heldByPc = false;
 
   function emit(event) {
     for (const listener of [...listeners]) {
@@ -257,6 +263,11 @@ export function createConnection(options = {}) {
 
   function onClosed(code) {
     socket = null;
+    if (mode === "paired" && code === CLOSE_DISCONNECTED_ON_PC) {
+      heldByPc = true;
+      fail(DISCONNECTED_TEXT, "disconnected");
+      return;
+    }
     const reason = closeReasonText(code, opened);
     if (mode === "pairing") {
       fail(reason, "unreachable");
@@ -514,9 +525,9 @@ export function createConnection(options = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** The current status and its plain error text, if any. */
+    /** The current status, its plain error text and reason, and whether the PC ended the link with Disconnect. */
     getStatus() {
-      return { status, error: statusError };
+      return { status, error: statusError, reason: statusReason, disconnectedOnPc: heldByPc };
     },
     /** Starts pairing with a token from the browser link. No retries: a failure is final. */
     pair(token, deviceName) {
@@ -525,6 +536,7 @@ export function createConnection(options = {}) {
       dropSocket();
       requests.failAll("LOST");
       mode = "pairing";
+      heldByPc = false;
       pairing = { token, deviceName, hostId: "", hostName: "" };
       identity = null;
       wasReady = false;
@@ -538,6 +550,7 @@ export function createConnection(options = {}) {
       dropSocket();
       requests.failAll("LOST");
       mode = "paired";
+      heldByPc = false;
       identity = { deviceId: next.deviceId, hostId: next.hostId, hostName: next.hostName };
       pairing = null;
       wasReady = false;

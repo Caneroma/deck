@@ -13,7 +13,7 @@ pub mod raise;
 mod bus;
 
 #[cfg(target_os = "linux")]
-pub use bus::Tray;
+pub use bus::{Messenger, Tray, send_script_alert};
 
 /// What the icon needs to know.
 pub struct Config {
@@ -55,12 +55,31 @@ pub fn start(config: Config, on_signal: Box<dyn Fn(Signal) + Send>) -> Start {
 #[cfg(not(target_os = "linux"))]
 pub struct Tray;
 
+/// Where there is no session bus to ask, a script's alert is not there yet.
+#[cfg(not(target_os = "linux"))]
+pub fn send_script_alert(_data_dir: &Path, _words: &str) -> Result<(bool, String), String> {
+    Err(crate::connections::scripts::NOT_ON_WINDOWS_LINE.to_string())
+}
+
+/// Where there is no tray, nothing is shown: this only has to exist.
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone)]
+pub struct Messenger;
+
+#[cfg(not(target_os = "linux"))]
+impl Messenger {
+    pub fn show(&self, _title: &str, _line: &str) {}
+}
+
 #[cfg(not(target_os = "linux"))]
 impl Tray {
+    pub fn messenger(&self) -> Messenger {
+        Messenger
+    }
     pub fn available(&self) -> bool {
         false
     }
-    pub fn set_devices(&self, _count: usize) {}
+    pub fn set_devices(&self, _devices: &[(String, String)]) {}
     pub fn raise_window(&self) {}
     pub fn notify_still_running(&self) -> bool {
         false
@@ -71,12 +90,16 @@ impl Tray {
 }
 
 /// What the panel, or a second start of the app, asks of the running one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signal {
     Open,
     Quit,
     /// Whether the icon stands beside the clock now.
     Available(bool),
+    /// The window opens at Devices.
+    Devices,
+    /// The device with this id ends its connections; it stays paired.
+    Disconnect(String),
 }
 
 /// The first part of the app's name on the session bus.

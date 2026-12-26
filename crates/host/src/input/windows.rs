@@ -8,12 +8,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS,
     MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_0, VK_9, VK_A, VK_BACK, VK_CONTROL,
-    VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8,
-    VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MEDIA_NEXT_TRACK,
-    VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP, VK_MENU, VK_NEXT, VK_OEM_2, VK_OEM_6,
-    VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE,
-    VK_TAB, VK_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP, VK_Z,
+    MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_0, VK_9, VK_A, VK_ADD, VK_BACK,
+    VK_CONTROL, VK_DECIMAL, VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2, VK_F3,
+    VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME, VK_INSERT, VK_LEFT,
+    VK_LWIN, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP, VK_MENU,
+    VK_MULTIPLY, VK_NEXT, VK_NUMPAD0, VK_OEM_2, VK_OEM_6, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR,
+    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
+    VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP, VK_Z,
 };
 
 use super::{InputError, InputSink, validate_key, validate_text};
@@ -265,13 +266,30 @@ fn key_to_virtual_key(key: &str) -> Option<(VIRTUAL_KEY, bool)> {
         "prev_track" => (VK_MEDIA_PREV_TRACK, true),
         "stop_media" => (VK_MEDIA_STOP, true),
         "print_screen" => (VK_SNAPSHOT, true),
+        // The numpad's own keys. SendInput with these types the digits and the dot whatever
+        // Num Lock says; the number row would type symbols on some layouts.
+        "kp_divide" => (VK_DIVIDE, true),
+        "kp_multiply" => (VK_MULTIPLY, false),
+        "kp_minus" => (VK_SUBTRACT, false),
+        "kp_plus" => (VK_ADD, false),
+        "kp_enter" => (VK_RETURN, true),
+        "kp_dot" => (VK_DECIMAL, false),
         "a" => (VK_A, false),
         "z" => (VK_Z, false),
         "0" => (VK_0, false),
         "9" => (VK_9, false),
-        other => return letter_or_digit_key(other),
+        other => return letter_or_digit_key(other).or_else(|| numpad_digit_key(other)),
     };
     Some(mapped)
+}
+
+/// The numpad's digit names (`kp0` to `kp9`) as the numpad's own digit keys.
+fn numpad_digit_key(key: &str) -> Option<(VIRTUAL_KEY, bool)> {
+    let [byte] = key.strip_prefix("kp")?.as_bytes() else {
+        return None;
+    };
+    byte.is_ascii_digit()
+        .then(|| (VIRTUAL_KEY(VK_NUMPAD0.0 + u16::from(*byte - b'0')), false))
 }
 
 fn letter_or_digit_key(key: &str) -> Option<(VIRTUAL_KEY, bool)> {
@@ -285,4 +303,30 @@ fn letter_or_digit_key(key: &str) -> Option<(VIRTUAL_KEY, bool)> {
         return Some((VIRTUAL_KEY(u16::from(byte)), false));
     }
     None
+}
+
+#[cfg(test)]
+mod numpad_tests {
+    use super::*;
+
+    #[test]
+    fn numpad_digits_and_dot_are_the_numpad_keys() {
+        // VK_NUMPAD0 is 0x60, VK_NUMPAD7 0x67, VK_NUMPAD9 0x69.
+        assert_eq!(key_to_virtual_key("kp0"), Some((VK_NUMPAD0, false)));
+        assert_eq!(key_to_virtual_key("kp7"), Some((VIRTUAL_KEY(0x67), false)));
+        assert_eq!(key_to_virtual_key("kp9"), Some((VIRTUAL_KEY(0x69), false)));
+        assert_eq!(key_to_virtual_key("kp_dot"), Some((VK_DECIMAL, false)));
+    }
+
+    #[test]
+    fn numpad_operators_and_enter_are_the_numpad_keys() {
+        assert_eq!(key_to_virtual_key("kp_divide"), Some((VK_DIVIDE, true)));
+        assert_eq!(
+            key_to_virtual_key("kp_multiply"),
+            Some((VK_MULTIPLY, false))
+        );
+        assert_eq!(key_to_virtual_key("kp_minus"), Some((VK_SUBTRACT, false)));
+        assert_eq!(key_to_virtual_key("kp_plus"), Some((VK_ADD, false)));
+        assert_eq!(key_to_virtual_key("kp_enter"), Some((VK_RETURN, true)));
+    }
 }

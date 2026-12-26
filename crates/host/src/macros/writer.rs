@@ -73,6 +73,9 @@ fn write_definition(out: &mut String, definition: &MacroDefinition) {
     if let Some(device) = &definition.device {
         push_line(out, "device", &quote(device));
     }
+    if let Some(provider) = &definition.limits {
+        push_line(out, "limits", &quote(provider));
+    }
     if !definition.env.is_empty() {
         out.push_str("\n[macros.env]\n");
         for (key, value) in &definition.env {

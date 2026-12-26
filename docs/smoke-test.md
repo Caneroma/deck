@@ -34,6 +34,7 @@ Use a build from the current commit. Use a PC you own, and a phone or tablet on 
       The white frame always shows where you are.
 - [ ] **Devices:** click the code: it opens large and the phone's camera reads it. Esc closes it.
 - [ ] **Pages:** turn Music, Touchpad and PC off, and the phone's tabs go with them. Turn them on again.
+- [ ] **Shortcuts:** the row above Quit, **?** and F1 open the list of keys and gestures; Esc closes it.
 - [ ] **Version:** above Quit, **Check for updates** says the same as **Check now** in Settings.
 - [ ] **Settings:** Start with the PC, Keep running, Power buttons, Touchpad and keyboard, and Updates are all there.
       Each change is kept after you close and open the window.
@@ -58,13 +59,23 @@ Use a build from the current commit. Use a PC you own, and a phone or tablet on 
 
 Check each page held upright on a phone, and turned sideways.
 
-- [ ] **Deck:** the readings (Processor, Graphics, Memory and Claude) show numbers. Press a button: it shows Sent,
-      Running, then Done or Failed. A button that asks first shows "Run <name>?" before it runs.
+- [ ] **Deck:** the row at the top swipes sideways, snaps to its cells, and does not change the deck. **Edit** at its end
+      switches a cell off and moves another. On a tablet, **Edit** below the right side does the same with the sections.
+- [ ] A deck looks the same in the PC window, on the phone and on the tablet. A button made two tiles wide is so on all three.
+- [ ] **Deck, buttons:** press a button: it shows Sent, Running, then Done or Failed. A button that asks first shows "Run <name>?" before it runs.
 - [ ] A program's printed text does not reach the phone: the button shows its state only.
 - [ ] **Music:** the title, artist and picture of what the PC plays show, with play, pause, previous, next, seek,
       shuffle, repeat and mute. The volume wheel changes the PC's volume when you drag it or press the arrow keys.
 - [ ] **Touchpad:** move with one finger, tap to click, two fingers to scroll, and Drag holds the left button until
       you press Drag again or leave the page.
+- [ ] **Three fingers:** up shows all windows, down the desktop, left and right change the desktop, a tap is a middle click. A
+      label says what will happen before the fingers lift. Settings, **Three fingers**, changes one of them.
+- [ ] **Numpad:** type a column of numbers into a spreadsheet, with Num Lock on and with Num Lock off. Hold Delete last: it
+      repeats and stops at once when the finger lifts.
+- [ ] **Timer:** set one to 1 minute on the phone. The tablet shows the same time. The PC rings and shows a message, the tile
+      flashes with "Tap to stop", the row of another deck shows it too, and one tap ends the sound.
+- [ ] **Alerts:** let an AI chat ask you something: the phone says that it waits, first in the row. A script button that ends
+      with an error gives an alert without what the script said.
 - [ ] **Keyboard:** type in "Type here, then send", press Send, and the text appears on the PC. The keys and the
       shortcuts send.
 - [ ] **PC:** the readings (Processor, Graphics, Memory and Disk) and the AI limits show, with "Resets in" times.
@@ -74,6 +85,13 @@ Check each page held upright on a phone, and turned sideways.
 - [ ] **Settings** opens over the tabs. It shows Full screen, Home screen (Add, where the browser allows it), Pointer
       speed, the PC's name and **Disconnect**. Disconnect asks "Disconnect from <PC>?" and says that you need the code
       on the PC to connect again.
+- [ ] Keep awake is on in Settings: the screen stays on for longer than the device's own limit while the page is open and
+      the PC is connected. Switched off, the screen goes dark as usual.
+- [ ] Calm clock: after 5 minutes without a touch the page is black with a dim clock. The first touch only wakes it and
+      presses no button. From 22:00 to 7:00 only the time shows.
+- [ ] Laptop: the PC page shows the battery, and on battery power what the whole laptop uses. A desktop shows no battery.
+- [ ] Laptop with an NVIDIA card: with DrawerDeck running and nothing using the card, it falls asleep after about a minute
+      (`cat /sys/bus/pci/devices/<card>/power/runtime_status` says `suspended`), also while a phone shows the readings.
 
 ## 5. The PC goes away and comes back
 
@@ -94,6 +112,7 @@ Check each page held upright on a phone, and turned sideways.
       minimised or behind another, they bring it to the front (on Wayland a new window takes its place).
 - [ ] KDE: set focus stealing prevention to Medium (System Settings, Window Management, Window Behaviour) and repeat
       the line above, a second start and a new device asking. The window still comes to the front.
+- [ ] The menu lists the connected devices, each with **Disconnect**, which ends the connection of that device only.
 - [ ] The menu's first line follows the devices that connect and leave. **Quit** ends the app and the phone says that
       the PC is away.
 - [ ] Turn Keep running and Start with the PC off: the X quits.

@@ -299,6 +299,17 @@ impl InputController {
         pressed.and(lifted)
     }
 
+    /// Presses one modifier alone and lets it go again, leaving alone a modifier that is held.
+    pub(super) fn tap_modifier(&self, modifier: Modifier) -> Result<(), InputError> {
+        let keys = self.lock_keys();
+        if keys.count.contains_key(&Part::Modifier(modifier as i32)) {
+            return Ok(());
+        }
+        let pressed = self.sink.keys(&[modifier], None, true);
+        let lifted = self.sink.keys(&[modifier], None, false);
+        pressed.and(lifted)
+    }
+
     fn lock_keys(&self) -> MutexGuard<'_, Keys> {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner)
     }

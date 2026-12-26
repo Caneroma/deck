@@ -13,10 +13,13 @@ use tokio::process::Command;
 pub const MAX_SENSORS: usize = 64;
 pub const NVIDIA_TIMEOUT: Duration = Duration::from_millis(700);
 const NVIDIA_QUERY_ARGS: [&str; 2] = [
-    "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total",
+    "--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw",
     "--format=csv,noheader,nounits",
 ];
 const MIB: u64 = 1024 * 1024;
+/// Watts outside this range are not believed: the reading is left out.
+pub const POWER_MIN_WATTS: f64 = 0.1;
+pub const POWER_MAX_WATTS: f64 = 1000.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NvidiaGpuInfo {
@@ -24,6 +27,8 @@ pub struct NvidiaGpuInfo {
     pub utilization_percent: Option<f64>,
     pub memory_used_bytes: Option<u64>,
     pub memory_total_bytes: Option<u64>,
+    /// Power the card draws now, in watts; empty when the driver does not say.
+    pub power_watts: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,12 +163,12 @@ pub fn read_hwmon_sensors_from(root: &Path) -> Vec<HardwareSensor> {
     sensors
 }
 
-/// Run `nvidia-smi` once with a short timeout and parse the first GPU.
+/// Run `command` (normally `nvidia-smi`) once with a short timeout and parse the first GPU.
 ///
 /// Missing binary, non-zero exit, timeout, invalid UTF-8 output, or malformed
 /// CSV all return `None` without logging raw output.
-pub async fn read_nvidia_gpu() -> Option<NvidiaGpuInfo> {
-    read_nvidia_gpu_with("nvidia-smi", &NVIDIA_QUERY_ARGS, NVIDIA_TIMEOUT).await
+pub async fn read_nvidia_gpu_from(command: &str) -> Option<NvidiaGpuInfo> {
+    read_nvidia_gpu_with(command, &NVIDIA_QUERY_ARGS, NVIDIA_TIMEOUT).await
 }
 
 pub async fn read_nvidia_gpu_with(
@@ -203,7 +208,8 @@ pub fn parse_nvidia_smi_csv(output: &str) -> Option<NvidiaGpuInfo> {
             continue;
         }
         let fields: Vec<&str> = line.split(',').map(str::trim).collect();
-        if fields.len() != 4 {
+        // Four fields from earlier drivers; a fifth one is the power draw.
+        if fields.len() != 4 && fields.len() != 5 {
             continue;
         }
 
@@ -211,6 +217,10 @@ pub fn parse_nvidia_smi_csv(output: &str) -> Option<NvidiaGpuInfo> {
         let utilization_percent =
             parse_finite(fields[1]).filter(|value| (0.0..=100.0).contains(value));
         let (memory_used_bytes, memory_total_bytes) = parse_nvidia_memory(fields[2], fields[3]);
+        let power_watts = fields
+            .get(4)
+            .and_then(|text| parse_finite(text))
+            .filter(|watts| (POWER_MIN_WATTS..=POWER_MAX_WATTS).contains(watts));
 
         if temp_c.is_none()
             && utilization_percent.is_none()
@@ -224,6 +234,7 @@ pub fn parse_nvidia_smi_csv(output: &str) -> Option<NvidiaGpuInfo> {
             utilization_percent,
             memory_used_bytes,
             memory_total_bytes,
+            power_watts,
         });
     }
     None
@@ -468,7 +479,7 @@ fn humanize_label(raw: &str) -> String {
         .join(" ")
 }
 
-fn read_trimmed(path: &Path) -> Option<String> {
+pub(super) fn read_trimmed(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -754,6 +765,35 @@ mod tests {
         let bad_mem = parse_nvidia_smi_csv("48.0, 5, 7000, 6144\n").expect("temp util");
         assert_eq!(bad_mem.memory_used_bytes, None);
         assert_eq!(bad_mem.memory_total_bytes, None);
+    }
+
+    #[test]
+    fn a_gpu_line_with_power_draw_gives_the_watts() {
+        let gpu = parse_nvidia_smi_csv("48.03, 0, 37, 6144, 23.45\n").expect("nvidia csv");
+        assert_eq!(gpu.power_watts, Some(23.45));
+        assert_eq!(gpu.temp_c, Some(48.03));
+        assert_eq!(gpu.memory_total_bytes, Some(6144 * MIB));
+    }
+
+    #[test]
+    fn a_gpu_line_without_power_draw_still_gives_the_rest() {
+        let older = parse_nvidia_smi_csv("48.03, 0, 37, 6144\n").expect("four fields");
+        assert_eq!(older.power_watts, None);
+        assert_eq!(older.temp_c, Some(48.03));
+
+        let not_known = parse_nvidia_smi_csv("48.03, 7, 37, 6144, [N/A]\n").expect("n/a power");
+        assert_eq!(not_known.power_watts, None);
+        assert_eq!(not_known.utilization_percent, Some(7.0));
+        assert_eq!(not_known.memory_used_bytes, Some(37 * MIB));
+    }
+
+    #[test]
+    fn a_power_draw_outside_the_plausible_range_is_left_out() {
+        let too_big = parse_nvidia_smi_csv("48.03, 0, 37, 6144, 5000\n").expect("temp");
+        assert_eq!(too_big.power_watts, None);
+        assert_eq!(too_big.temp_c, Some(48.03));
+        let too_small = parse_nvidia_smi_csv("48.03, 0, 37, 6144, 0.05\n").expect("temp");
+        assert_eq!(too_small.power_watts, None);
     }
 
     #[tokio::test]

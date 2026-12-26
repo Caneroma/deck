@@ -6,8 +6,14 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 #app { width: 100%; }
 /* What the device keeps for itself: its bar with clock and battery, the camera hole, the round corners, the line at the bottom.
    The ground runs on under it, only what is to be read or pressed stays clear. An inset takes the place of the normal padding, not on top of it. */
-.new { --st: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); }
+.new { --st: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --lift: 0px; }
+/* an iPhone or iPad: the tabs take 14 px of the bottom inset less, the device's own bar stands in that room; the tray gets it */
+@supports (-webkit-touch-callout: none) { .new { --lift: 14px; } }
 .new { position: relative; overflow: hidden; height: 100%; height: 100dvh; background: var(--night); }
+/* a page from the Home Screen on an iPhone whose viewport is one status bar too short (ui/tall.js): `tall` asks for the whole
+   screen; `strip` says it did not grow, so the tabs need no room for the status bar (the white line stands in it) */
+html.tall, html.tall body, html.tall #app, html.tall .new { height: min(100vh, calc(100dvh + env(safe-area-inset-top, 0px))); }
+html.strip .new { --sb: 0px; }
 .new * { scrollbar-width: none; }   /* a phone shows no scrollbars */
 .new .screen { height: 100%; padding: 0 max(0px, var(--sr) - 8px) 0 max(0px, var(--sl) - 8px); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "top" "away" "view" "dock" "nav"; }
 .new .top { grid-area: top; }
@@ -22,13 +28,15 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 /* header */
 .new .top { display: flex; align-items: center; justify-content: space-between; padding: max(8px, var(--st) + 4px) 16px 4px; }
 .new .who { min-width: 0; }
+/* the time: left of Settings on a phone, 22px, 500; it never gives way (the PC name does) */
+.new .now { flex: none; margin: 0 14px 0 auto; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .new .top h1 { font-size: 19px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .new .link { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; }
 .new .dot { display: block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #4FD69A; }
 .new .dot.off { background: none; border: 2px solid #A3B0CB; }
 
 /* tabs */
-.new .tabs { display: flex; height: calc(60px + var(--sb)); padding: 4px 8px var(--sb); background: var(--night); }
+.new .tabs { display: flex; height: calc(60px + max(0px, var(--sb) - var(--lift))); padding: 4px 8px max(0px, var(--sb) - var(--lift)); background: var(--night); }
 .new .tab { flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--soft); font-size: 13px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
 .new .tab.down { background: var(--panel); }
@@ -55,11 +63,30 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 .new .away-words { display: flex; flex-direction: column; gap: 10px; }
 .new .gone .btn .cap { min-height: 48px; }
 
-/* the top strip: the readings, and the second side; it moves like the pages of buttons */
-.new .strip { position: relative; flex: none; height: 68px; margin: 0 -16px; overflow: hidden; touch-action: pan-y; }
-.new .strack { display: flex; height: 100%; }
-.new .sside { flex: 0 0 100%; display: flex; min-width: 0; height: 100%; padding: 0 16px; }
-.new .readings { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); height: 100%; padding: 8px 4px; }
+/* the top strip: the row of cells (deck/row.js). One line that scrolls sideways with the finger and snaps to its cells, with no
+   bar; the cut cell at the edge shows that there is more. A swipe here is the row's own: it never turns the Deck. */
+.new .strip { position: relative; flex: none; height: 68px; margin: 0 -16px; overflow: hidden; }
+.new .qrow { display: flex; height: 100%; margin: 0 16px; padding: 8px 4px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; touch-action: pan-x; border-radius: 14px; background: var(--well); }
+.new .qrow::-webkit-scrollbar { display: none; }
+.new .qrow > * { flex: 0 0 84px; min-width: 0; scroll-snap-align: start; }
+.new .qrow > .rd { display: flex; flex-direction: column; justify-content: center; text-align: left; }
+.new .qrow > .rd + .rd, .new .qrow > .rchat + .rd, .new .qrow > .rd + .rchat, .new .qrow > .rd + .ralerts, .new .qrow > .ralerts + .rd { border-left: 1px solid var(--line); }
+.new .qrow > .ralerts.wide { flex: none; width: max-content; max-width: calc(100% - 60px); display: flex; align-items: center; gap: 4px; padding-right: 4px; }
+.new .qrow > .ralerts.wide .al { flex: 0 1 auto; width: auto; min-width: 0; min-height: 0; height: 48px; padding: 0 12px 0 10px; }
+.new .qrow > .ralerts.wide .al .x { overflow: visible; text-overflow: clip; }
+.new .qrow > .ralerts.wide .almore { flex: none; min-width: 44px; height: 48px; padding: 0 6px; border: 0; border-radius: 12px; background: #2E3B56; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; }
+.new .qrow > .ralerts.wide .al.tight { padding: 0 8px; gap: 4px; }
+.new .qrow > .ralerts.wide .al.tight .ic, .new .qrow > .ralerts.wide .al.tight .ic svg { width: 18px; height: 18px; }
+.new .qrow > .ralerts.wide .al.tight .x { font-size: 13.5px; }
+.new .qrow > .ralerts.small { flex: 0 0 96px; }
+.new .qrow > .ralerts.small > .ralert-small { width: 100%; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.new .qrow > .rtimer { flex: 0 0 96px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.new .qrow > .rchat { flex: 0 0 176px; display: flex; gap: 6px; align-items: stretch; padding-right: 2px; }
+.new .qrow > .rowedit { flex: 0 0 74px; align-self: center; height: 46px; margin-left: 6px; }
+/* the browser keeps the place of the cells in view when one is put in before them: off, the row keeps its own start (row.js) */
+.new .qrow { overflow-anchor: none; }
+.new .qrow.still { scroll-snap-type: none; }
+.new .rowedit .cap { justify-content: center; }
 .new .rd { min-width: 0; padding: 0 10px; }
 .new .rd + .rd { border-left: 1px solid var(--line); }
 .new .rl { display: block; font-size: 13px; letter-spacing: -.02em; white-space: nowrap; }
@@ -73,19 +100,20 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 .new .panel.far { visibility: hidden; content-visibility: hidden; }
 .new .panel { flex: 0 0 100%; min-width: 0; height: 100%; padding: 0 16px; }
 .new .tray { height: 100%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }   /* sideways is the pager's, also over this scrolling box */
-.new .tray .grid { --most: 84px; min-height: min(calc(100% - var(--room, 0px)), calc(var(--rows, 9) * var(--most, 84px) + (var(--rows, 9) - 1) * var(--gap, 10px))); grid-auto-rows: minmax(min-content, 1fr); }   /* the rows at --most with their gaps: one row and four rows are equally high. --room is the room the music bar gives when shut: the rows keep the height they have open */
-.new .tray .key { min-height: 84px; }
+/* The Deck's tray: four columns of square tiles in every window (docs/features/tiles.md). A tile is a quarter of the
+   tray's room less the gaps, at most --tmax (96 on a phone, 150 on a tablet); what is left over stays empty, the grid
+   stands in the middle from the top, more rows than fit scroll, and rows never stretch. The sizes are set per button
+   from script (deck.js). The power keys of the PC page are not in .panel and keep their own rules. */
+.new .panel { container: panel / inline-size; --tgap: 8px; --tpad: 10px; --tmax: 96px; }
+.new .panel .grid { --gap: var(--tgap); --tile: min(var(--tmax), calc((100cqw - 2 * var(--tpad) - 3 * var(--tgap)) / 4)); grid-template-columns: repeat(4, var(--tile)); grid-auto-rows: var(--tile); justify-content: center; align-content: start; }
 /* a page fills itself in order, as the PC draws it: a wheel that does not fit starts the next row */
 .new .panel .grid { grid-auto-flow: row; }
-/* an arranged page keeps its columns and its gaps; in a wide window a place is never wider than 230 px, at the left */
-.new .tray .grid.arranged { grid-template-columns: repeat(var(--columns), minmax(0, 230px)); grid-auto-rows: minmax(var(--most), 1fr); justify-content: start; }
-.new .tray.tight { padding: 10px; }   /* a short key: set from script, the :has rule */
+.new .tray.tight { padding: var(--tpad); }   /* a short key: set from script, the :has rule */
 .new .none { display: none; padding: 12px; font-size: 15px; }
 .new .grid:empty { display: none; }
 .new .grid:empty + .none { display: block; }
 
 /* a short key (under 100px): the picture keeps 6px off the name */
-.new .grid.short { --gap: 8px; }
 .new .grid.short .cap { padding: 9px 9px 6px; }
 .new .grid.short .lamp { top: 9px; right: 8px; }
 .new .grid.short .ic svg { width: 22px; height: 22px; }
@@ -95,7 +123,8 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
    moves with that line's slide, so the second line comes back only as far as there is room for it. 5px above the name:
    with two lines the key is then exactly 84px. */
 .new .grid.short .nm { margin-top: 5px; max-height: 2.3em; transition: max-height .2s var(--ease); }
-.new .grid.short .key.two .nm { display: block; max-height: 1.15em; white-space: nowrap; text-overflow: ellipsis; }
+/* a wide key with a state word: its name is one line; a 1x1 key's name has its own lines (deck/small-name.js) */
+.new .grid.short .key.two:not([data-size="1x1"]) .nm { display: block; max-height: 1.15em; white-space: nowrap; text-overflow: ellipsis; }
 .new .panel .cap { padding-left: 8px; padding-right: 8px; }
 /* a panel with a wheel or a one of a few has the page's own ground behind its tray: a scrolling tray with a canvas in it
    otherwise leaves its rounded corners unpainted (a black notch). Other panels are left as they were. */
@@ -104,7 +133,7 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 /* the controls that are not buttons (deck/level.js): a wheel or a slider in a card of
    the row's height, one of a few as a block of keys. The wheel and the slider keep their own look (look.css); these rules
    only place them and let a finger that starts on them scroll the page up or down, but not turn the pages. */
-.new .ctl { position: relative; min-width: 0; min-height: var(--most, 84px); display: flex; flex-direction: column; justify-content: space-between; padding: 8px 12px; border-radius: 15px; background: var(--panel); touch-action: pan-y; }
+.new .ctl { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 8px 12px; border-radius: 15px; background: var(--panel); touch-action: pan-y; }
 .new .ctl .h { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 15px; font-weight: 500; }
 .new .ctl .h .ic { flex: none; display: grid; color: var(--b); }
 .new .ctl .h .ic svg { width: 20px; height: 20px; display: block; }
@@ -124,10 +153,13 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 .new .ctl .fader.level .knob { top: 2px; }
 /* the rows of 84 px: the picture is 18 px and the head stands 3 px higher, so the letters keep 7 px from the frame of the wheel
    (or the slider) below; the name and the number share one baseline. Taller rows are not changed. */
-.new .ctl.row84 .h { align-items: baseline; position: relative; top: -5px; }
-.new .ctl.row84 .h .ic { align-self: center; }
-.new .ctl.row84 .h .ic svg { width: 18px; height: 18px; }
-.new .one { display: grid; grid-template-columns: repeat(var(--parts, 3), minmax(72px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 3px; min-width: 0; min-height: var(--most, 84px); overflow-x: auto; overflow-y: hidden; touch-action: pan-y; scrollbar-width: none; }
+/* a phone's tray (under 480 wide, tiles of 84 to 96): the head of a control sits a little higher */
+@container (max-width: 480px) {
+  .new .ctl .h { align-items: baseline; position: relative; top: -5px; }
+  .new .ctl .h .ic { align-self: center; }
+  .new .ctl .h .ic svg { width: 18px; height: 18px; }
+}
+.new .one { display: grid; grid-template-columns: repeat(var(--parts, 3), minmax(72px, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 3px; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; touch-action: pan-y; scrollbar-width: none; }
 .new .one .key { --r: 4px; min-width: 0; }
 .new .one .key:first-child { --r: 15px 4px 4px 15px; }
 .new .one .key:last-child { --r: 4px 15px 15px 4px; }
@@ -266,8 +298,39 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 .new .setrow .t16 { flex: none; }
 .new .setrow .fader { flex: none; width: 150px; }
 .new .setrow .pc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keep awake and Calm clock: a soft line under the label, only while it is shown; then the row grows, 8px above and below */
+.new .keep-label { display: flex; flex-direction: column; min-width: 0; }
+.new .keep-note { display: none; margin: 0; font-size: 13px; line-height: 1.4; }
+.new .keep-note.shown { display: block; margin: 8px 0; }
 .new .disc { width: 100%; margin-top: 16px; }
 .new .disc .cap { min-height: 56px; }
+
+/* The calm clock: black covers the page, with a dim clock in the middle. It moves a few pixels each minute (transform, 2 s).
+   The time is sized by the width too, so that "10:05 PM" stays on one line on a 320 px phone. */
+.new .calm { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; padding: 0 16px; background: #000; color: #8492B0; overflow: hidden; }
+.new .calm .in { max-width: 100%; text-align: center; transition: transform 2s ease; }
+.new .calm .t { font-size: min(104px, 18vw); line-height: 1; font-weight: 300; letter-spacing: -2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.new .calm .d { margin-top: 14px; font-size: 17px; color: #5E6B88; }
+.new .calm .m { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 44px; font-size: 15px; color: #5E6B88; }
+.new .calm .m .ic svg { display: block; width: 18px; height: 18px; }
+/* the words are one line, cut with dots at the end, and the pair (the note or the lamp, and the words) keeps 24 px from both
+   edges of the cover: the note stands right beside the first letter; a short song is centred as a pair */
+.new .calm { padding: 0 24px; }
+.new .calm .in { min-width: 0; max-width: 100%; }
+.new .calm .m, .new .calm .waits { min-width: 0; max-width: 100%; }
+.new .calm .m .ic { flex: none; }
+.new .calm .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new .calm .waits { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 18px; font-size: 15px; color: #FFBE55; }
+.new .calm .waits i { flex: none; display: block; width: 9px; height: 9px; border-radius: 50%; background: #FFBE55; }
+.new .calm .waits[hidden], .new .calm .waitmore[hidden] { display: none; }
+.new .calm .waitmore { margin-top: 8px; font-size: 15px; color: #5E6B88; }
+.new .calm.night .t { color: #4A2F1C; }
+@media (prefers-reduced-motion: reduce) { .new .calm .in { transition: none; } }
+@media (min-width: 900px) and (min-height: 481px) {
+  .new .calm .t { font-size: min(190px, 16vw); letter-spacing: -4px; }
+  .new .calm .d { font-size: 22px; margin-top: 20px; }
+  .new .calm .m, .new .calm .waits { font-size: 18px; }
+}
 
 /* Disconnect is raised, not pressed: a little lighter face and a dark edge under it. The bright red stays on the question's button. */
 .new .disc[data-c=coral] { --d: #7A3441; --x: #3D1620; }
@@ -276,8 +339,45 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 /* The Touchpad and Keyboard page. One view is on show: the pad or the keyboard,
    chosen by the sliding row when the PC allows both. The view row takes no room when only one view is allowed. */
 .new .view > .p-touch { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; padding: 0 16px 12px; }
-.new .p-touch:not(.keys) > .kb { display: none; }
-.new .p-touch.keys > .pv { display: none; }
+/* the parts: the pad when it is the part on show, the right column (keyboard or numpad) otherwise; the row of two only beside the pad */
+.new .p-touch .pv, .new .p-touch .rcol, .new .p-touch .npview, .new .p-touch .kb, .new .p-touch .nphead, .new .p-touch .nrow2 { display: none; }
+.new .p-touch.pad-on > .pv { display: flex; }
+.new .p-touch.keys > .rcol, .new .p-touch.numpad > .rcol { display: flex; flex: 1; min-height: 0; }
+.new .p-touch.keys .kb { display: flex; }
+.new .p-touch.numpad .npview { display: flex; }
+.new .p-touch .nrow3 { display: flex; align-items: center; gap: 8px; flex: none; }
+.new .p-touch .nrow3 > .seg, .new .p-touch .nrow2 > .seg { flex: 1 1 auto; min-width: 0; }
+.new .p-touch .nfull { flex: none; }
+.new .rcol { flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+/* the numpad: a box that takes the room, and a grid of four columns that the page sizes (numpad-view.js) and centres */
+.new .npview { flex: 1; min-height: 0; min-width: 0; flex-direction: column; gap: 10px; }
+.new .np-box { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.new .npgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.new .np-key { --lip: 6px; --r: 14px; min-width: 0; min-height: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.new .np-key .cap { position: relative; height: 100%; min-height: 0; flex-direction: row; align-items: center; justify-content: center; gap: 6px; padding: 0; font-size: 28px; font-weight: 500; }
+.new .np-key .lb { line-height: 1; }
+.new .np-key .ic svg { width: 22px; height: 22px; }
+.new .np-key.small .cap { font-size: 17px; }
+.new .np-key.op .cap { color: #74A8FF; }
+.new .np-key.bump .cap::after { content: ""; position: absolute; left: 50%; bottom: 11px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: rgba(255, 255, 255, .35); box-shadow: 0 1px 0 rgba(0, 0, 0, .35); }
+/* only the numpad: the PC's name with its dot and the button that leaves; the header and the tabs are gone (html.numpad-only) */
+.new .nphead { align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 0 2px 10px; }
+.new .npc { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; color: var(--soft); }
+.new .npc .dot { width: 8px; height: 8px; border-radius: 50%; background: #4FD69A; flex: none; }
+.new .npc .away { display: none; }
+.new .p-touch.offline .npc .here { display: none; }
+.new .p-touch.offline .npc .away { display: inline; }
+.new .p-touch.offline .npc .dot { background: none; border: 2px solid var(--soft); }
+.new .nround { width: 46px; --r: 23px; --lip: 4px; }
+.new .nround .cap { min-height: 46px; }
+.new .p-touch.only > .nrow3, .new .p-touch.only > .pv, .new .p-touch.only .nrow2, .new .p-touch.only .kb { display: none !important; }
+.new .p-touch.only > .rcol { display: flex; flex: 1; min-height: 0; grid-column: 1 / -1; width: 100%; max-width: none; margin: 0; }
+.new .p-touch.only .nphead { display: flex; }
+.new .p-touch.only .np-key.dig .cap { font-size: 34px; }
+.new .npgrid.nodot .np-key.bump .cap::after { display: none; }
+/* only the numpad keeps the device's own bars: the top inset where the header begins, and the bottom one */
+.new .view > .p-touch.only { padding: max(8px, var(--st) + 4px) 16px max(12px, var(--sb)); }
+html.numpad-only .top, html.numpad-only nav.tabs { display: none; }
 .new .pv { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .new .pad { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 22px; touch-action: none; }
 .new .hint { padding: 0 16px; font-size: 15px; text-align: center; text-wrap: balance; color: var(--soft); }
@@ -285,6 +385,38 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 
 /* the circle under the finger: moved with a transform, its box starts at the corner of the pad */
 .new .finger { position: absolute; left: 0; top: 0; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: #25324C; pointer-events: none; }
+/* Gestures (Settings, "Show"): one list on a phone, in the table's order; two columns on a tablet (a card) and on a phone on its
+   side. Each row: its small drawing at the left and the words; the drawings move once when the sheet opens or a row is tapped. */
+.new .gest-sub { margin: 0 0 6px; font-size: 14px; color: var(--soft); }
+.new .gest-cols { display: flex; flex-direction: column; }
+.new .gest-col { display: contents; }
+.new .gest-group { order: var(--o, 0); }
+.new .gest-group h3 { margin: 14px 0 2px; font-size: 14px; line-height: 18px; font-weight: 500; color: var(--soft); }
+.new .gest-row { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.new .gest-row + .gest-row { border-top: 1px solid var(--line); }
+.new .gest-words { flex: 1; min-width: 0; }
+.new .gest-ic { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; background: #0B1120; color: var(--text); }
+.new .gest-ic svg { width: 28px; height: 28px; }
+.new .gest-pic { font-size: 22px; }
+.new .gest-change { flex: none; }
+.new .gest-ic.play > svg { animation: gest-nudge .5s ease-out 1; }
+.new .gest-pic.play > * { animation: gest-nudge .5s ease-out 1; }
+@keyframes gest-nudge { 0% { transform: translateX(-6px); } 55% { transform: translateX(3px); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .new .gest-ic.play > svg, .new .gest-pic.play > * { animation: none; } }
+/* three fingers: a circle under each finger, and a sunk label above the pad's middle that says what letting go does */
+.new .tri-f { position: absolute; left: 0; top: 0; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: #25324C; pointer-events: none; }
+.new .tri-l { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 1; max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 12px; background: #0B1120; box-shadow: inset 0 2px 0 rgba(0, 0, 0, .5); color: var(--text); font-size: 15px; font-weight: 500; white-space: nowrap; pointer-events: none; }
+.new .tri-l[hidden] { display: none; }
+.new .hint2 { display: block; margin-top: 6px; }
+/* the Three fingers sheet: a row per gesture, its action on a button with a caret */
+.new .three-row { display: flex; align-items: center; gap: 12px; }
+.new .three-row .t16 { flex: 1; min-width: 0; }
+.new .three-row .pick { flex: none; width: 196px; }
+.new .three-row .pick .cap { justify-content: space-between; padding: 0 12px 0 16px; }
+.new .three-row .pick .lb { text-align: left; }
+.new .three-ic { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; background: #0B1120; color: var(--text); flex: none; }
+.new .three-ic svg { width: 28px; height: 28px; }
+.new .three-note { font-size: 14px; margin: 14px 0 0; }
 .new .pv .duo .btn .cap { min-height: 64px; }
 
 /* Drag is narrow, so that Left and Right are large and it is not hit by accident */
@@ -314,12 +446,39 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 .new .stat p { font-size: 14px; }
 .new .spark svg { display: block; width: 100%; height: 36px; overflow: visible; }
 .new .stat .meter { height: 8px; margin-top: auto; }
+.new .sthead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.new .stat .w { font-size: 14px; font-weight: 500; white-space: nowrap; }
+.new .stat .w.soft { font-weight: 400; color: var(--soft); }
+/* the Battery box: one box over both columns, after Disk. On a phone the words sit at the right of the name */
+.new .bat { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name words" "level level" "meter meter" "health health"; gap: 4px 8px; align-items: center; }
+.new .bat[hidden] { display: none; }
+.new .bat .bat-name { grid-area: name; }
+.new .bat .w { grid-area: words; justify-self: end; }
+.new .bat .bat-level { grid-area: level; margin: 0; }
+.new .bat .meter { grid-area: meter; margin: 4px 0 2px; }
+.new .bat .bat-health { grid-area: health; margin: 0; line-height: 1.35; }
+.new .bat.low .sl, .new .bat.low .bat-level .sl { color: #FF9C8C; }
+@media (min-width: 900px) and (min-height: 481px) {
+  /* the tablet: the battery in one row, the watts of the whole laptop large at its end */
+  .new .bat { grid-template-columns: 232px minmax(0, 1fr) auto; grid-template-areas: "name health words" "level meter words"; gap: 4px 28px; padding: 12px 14px 16px; }
+  .new .bat .w { font-size: 19px; }
+}
 .new .ai { display: flex; flex-direction: column; gap: 10px; }
 .new .lim { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
 .new .lim h3 { font-size: 16px; font-weight: 500; }
 .new .lrow { display: flex; flex-direction: column; gap: 6px; }
+.new .lrow .sl.ahead, .new .side .sl.ahead { color: var(--text); }   /* a limit that runs out: the light text colour; the others stay soft */
 .new .lline { display: flex; justify-content: space-between; font-size: 14px; }
 .new .lline .num { font-weight: 500; }
+/* the AI limits column: the service's name over its lines; each line the period and the time, then the meter and the used percent */
+.new .lhd { margin: 4px 0 -4px; font-size: 14px; line-height: 18px; font-weight: 500; color: var(--soft); }
+.new .lrow .lline { gap: 8px; }
+.new .lrow .pd { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new .lrow .tm { flex: none; font-size: 13px; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.new .lrow .tm.ahead { color: var(--text); }
+.new .lrow .l2 { display: flex; align-items: center; gap: 10px; }
+.new .lrow .l2 .meter { flex: 1; height: 6px; margin: 0; }
+.new .lrow .l2 .num { flex: none; font-size: 14px; }
 .new .pwr { display: flex; flex-direction: column; gap: 10px; }
 .new .pwr .tray { height: auto; overflow: visible; }   /* the Deck's tray scrolls; this one does not, or it would catch a swipe */
 .new .pwr .grid { min-height: 0; grid-auto-rows: 88px; }
@@ -389,7 +548,6 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 @media (max-width: 339px) {
   /* under 340 wide the sides of the page are 16px, so that the names and the keys keep their room */
   .new .view > .p-music { padding-left: 16px; padding-right: 16px; }
-  .new .panel .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (min-width: 340px) and (max-width: 899px) and (min-height: 481px) {
@@ -419,25 +577,109 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .panel .cap, .new .panel .grid.short .cap { padding-left: 6px; padding-right: 6px; }
   .new .key .nm { font-size: 14px; }
   .new .key .st { font-size: 12.5px; }
-  .new .panel .grid { --gap: 8px; gap: var(--gap); }
   .new .tray { padding: 10px; }
-  .new .rd { padding: 0 4px; } .new .readings { padding: 8px 2px; }
+  .new .rd { padding: 0 4px; } .new .qrow { padding: 8px 2px; }
   .new .many .seg button { padding: 0 12px 3px; }
   .new .pwr .cap { padding-left: 6px; padding-right: 6px; }
   .new .pwr .nm { font-size: 13px; }
   .new .pwr .grid { --gap: 8px; }
 }
 
+/* What stands on a small tile follows the tile (docs/features/tiles.md, addition 2). A 1x1 key follows its own width
+   (container tile). A wide key follows the tray (container panel): on a phone a tile is (tray - 44) / 4, so the tray's
+   widths 380, 348 and 308 are the tile's 84, 76 and 66. Steps: 84 and more, 76 to 84, 66 to 76, under 66. The 1x1 steps
+   come after the wide ones, so they win for a 1x1 key. The name is set on its lines by deck/small-name.js. */
+.new .panel .key { container: tile / inline-size; }
+.new .panel .nm { display: block; overflow-wrap: normal; }
+.new .panel .nm > span { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+.new .panel .nm > .ln { display: block; }   /* a line of a 1x1 name: one line, cut with … at its end */
+
+/* wide keys: the tray's width (a tile under 84 px is a tray under 380) */
+@container panel (max-width: 379.99px) {
+  .new .panel .grid.short .key .nm { font-size: 14.5px; }
+  .new .panel .grid.short .cap { padding: 7px; }
+  .new .panel .grid.short .key .ic svg { width: 20px; height: 20px; }
+}
+@container panel (max-width: 347.99px) {
+  .new .panel .grid.short .key .nm { font-size: 14px; }
+  .new .panel .grid.short .cap { padding: 6px; }
+  .new .panel .grid.short .key .ic svg { width: 18px; height: 18px; }
+}
+@container panel (max-width: 307.99px) {
+  .new .panel .grid.short .key .nm { font-size: 13px; max-height: 1.15em; white-space: nowrap; }
+  .new .panel .grid.short .cap { padding: 6px; }
+  .new .panel .grid.short .key .ic svg { width: 16px; height: 16px; }
+  .new .panel .grid.short .key.two .ic { display: none; }   /* a word or time of state shows instead of the picture */
+  .new .panel .grid.short .key.two .nm { margin-top: auto; }   /* and the name and state stay at the foot of the tile */
+}
+
+/* 1x1 keys: their own width */
+@container tile (min-width: 84px) and (max-width: 100px) {
+  .new .panel .grid.short .cap { padding: 9px; }
+  .new .panel .grid.short .key .nm { font-size: 12.5px; }
+  .new .panel .grid.short .key .ic svg { width: 22px; height: 22px; }
+}
+@container tile (min-width: 90px) and (max-width: 100px) {
+  .new .panel .grid.short .key .nm { font-size: 13px; }
+}
+@container tile (min-width: 76px) and (max-width: 83.99px) {
+  .new .panel .grid.short .cap { padding: 7px; }
+  .new .panel .grid.short .key .nm { font-size: 12.5px; }
+  .new .panel .grid.short .key .ic svg { width: 20px; height: 20px; }
+}
+@container tile (min-width: 66px) and (max-width: 75.99px) {
+  .new .panel .grid.short .cap { padding: 6px; }
+  .new .panel .grid.short .key .nm { font-size: 12px; }
+  .new .panel .grid.short .key .ic svg { width: 18px; height: 18px; }
+}
+@container tile (max-width: 65.99px) {
+  .new .panel .grid.short .cap { padding: 6px; }
+  .new .panel .grid.short .key .nm { font-size: 12px; }
+  .new .panel .grid.short .key .ic svg { width: 16px; height: 16px; }
+  .new .panel .grid.short .key.two .ic { display: none; }   /* a word or time of state shows instead of the picture */
+  .new .panel .grid.short .lamp { top: 4px; right: 4px; transform: scale(.8); transform-origin: top right; }   /* clear of the name at the foot */
+  .new .panel .grid.short .key.two .nm { margin-top: auto; }   /* and the name and state stay at the foot of the tile */
+}
+/* a phone's wheel or slider (a tray under 600): its head has a little less room, so that "Game volume 80%" stays whole */
+@container panel (max-width: 599.99px) {
+  .new .panel .ctl .h { gap: 6px; }
+  .new .panel .ctl .h .ic svg { width: 18px; height: 18px; }
+}
+/* wheels and sliders on a small tray take the same steps: a card as high as its tile, its head and its wheel or slider smaller */
+@container panel (max-width: 379.99px) {
+  .new .panel .ctl { padding: 7px 10px; }
+  .new .panel .ctl .h { height: 20px; font-size: 14.5px; top: -2px; }
+  .new .panel .ctl .wheel canvas { height: 28px; }
+  .new .panel .ctl .fader.level { height: 40px; }
+}
+@container panel (max-width: 347.99px) {
+  .new .panel .ctl { padding: 6px 9px; }
+  .new .panel .ctl .h { height: 18px; font-size: 14px; top: 0; }
+  .new .panel .ctl .wheel canvas { height: 22px; }
+  .new .panel .ctl .fader.level { height: 34px; }
+  .new .panel .ctl .fader.level .slot { top: 12px; }
+}
+@container panel (max-width: 307.99px) {
+  .new .panel .ctl { padding: 5px 8px; }
+  .new .panel .ctl .h { height: 16px; font-size: 13px; top: 0; }
+  .new .panel .ctl .wheel canvas { height: 18px; }
+  .new .panel .ctl .wheel .lamps { margin-bottom: 2px; }
+  .new .panel .ctl .fader.level { height: 28px; }
+  .new .panel .ctl .fader.level .slot { top: 9px; }
+}
+/* a 1x1 program that is open shows only its time, "44:27" (at every size: "Running 44:27" does not fit a 1x1 tile); the word
+   "Running" stays in the accessible name */
+.new .panel .grid.short .key[data-size="1x1"][data-state=open] .st > :not(.num) { display: none; }
+.new .grid.short .key.tight .st { display: none; }   /* a name on two lines has no room for its state line */
+
 @media (min-width: 600px) and (min-height: 481px) {
   /* from 600 wide and 481 high: four keys in a row */
-  .new .panel .grid { --most: 100px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .new .panel { --tgap: 14px; --tpad: 16px; --tmax: 150px; }
   .new .panel .cap { padding: 14px 14px 12px; }
   .new .panel .lamp { top: 14px; right: 14px; }
   .new .tray .grid.short .ic svg { width: 28px; height: 28px; }
-  /* as high as the tallest key (two lines of name), so that rows sharing a low tray do not depend on names or states */
-  .new .tray .grid.short .key { min-height: 100px; }
   /* from 600 wide and over 480 high: the keyboard alone is at most 480 px wide, in the middle; its keys grow into the height */
-  .new .p-touch:not(.both) > .kb { width: 100%; max-width: 480px; margin: -6px auto; }
+  .new .p-touch:not(.both) > .rcol { width: 100%; max-width: 480px; margin: 0 auto; }
   .new .kb > .kgrid { flex: 3 0 auto; grid-auto-rows: 1fr; }
   .new .kb > .sgrid { flex: 2 0 auto; grid-auto-rows: 1fr; }
   .new .p-pc > .grid2 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -471,6 +713,7 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .top h1 { font-size: 22px; }
   .new .gear-top { display: none; }
   .new .who { flex: none; max-width: 30%; }
+  .new .now { margin-right: 0; font-size: 24px; }   /* at the right end, in line with the edge: the page names take the room before it */
   .new .seg2 { display: flex; flex: 1; justify-content: flex-end; }
   .new .seg2:not(.many) .seg { flex: 0 1 auto; }
   .new .seg2:not(.many) .segrow:not(.measure) button { flex: 1 0 124px; }
@@ -482,8 +725,6 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .view > .p-deck > .pager { grid-column: 1; margin: 0 -8px; }   /* 8px each side: two trays never touch while swiping */
   .new .panel { padding: 0 8px; }
   .new .tray { padding: 16px; }
-  /* four columns at least, one more as soon as every button keeps 180 px, so a wide window gets more columns, not wider buttons */
-  .new .tray .grid { grid-template-columns: repeat(auto-fill, minmax(min(180px, calc((100% - 3 * var(--gap)) / 4)), 1fr)); --gap: 14px; --most: 115px; }
   .new .pwr .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }   /* the power keys stay four in a row */
   .new .tray .key { --lip: 8px; --r: 20px; }
   .new .panel .cap { padding: 16px 18px 14px; }
@@ -492,16 +733,6 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .tray .key .st { font-size: 15px; }
   .new .tray .key.two .st { margin-top: 3px; }
   .new .tray .lamp { top: 16px; right: 16px; transform: scale(1.33); transform-origin: top right; }
-  /* the side column: the readings two by two, and every AI limit in one box that scrolls */
-  .new .side { display: flex; flex-direction: column; gap: 10px; grid-column: 2; min-width: 0; min-height: 0; }
-  .new .side .grid2 { flex: none; }
-  .new .side .big { font-size: 26px; }
-  .new .side .sl { font-size: 13px; }
-  .new .side .stat p { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
-  .new .side .spark svg { height: 24px; }
-  .new .side h3 { font-size: 15px; }
-  .new .side .lim { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; gap: 12px; }
-  .new .view > .p-deck.noside { grid-template-columns: minmax(0, 1fr); }   /* the PC allows neither: the keys take the width */
   .new .view > .p-deck.nodock { padding-bottom: var(--low); }
   /* the music bar in one row */
   .new .dock { grid-area: dock; display: flex; flex-direction: row; align-items: center; gap: 12px; margin: 40px 20px calc(var(--low) - var(--shut, 0) * (var(--dockh, 110px) + var(--low) - 10px)); padding: 14px 18px; border-radius: 22px; }
@@ -552,10 +783,16 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   /* The Touchpad and Keyboard page on a tablet: the pad at the left, the keyboard at the right (380 px), both at once and no
      switch between them. Only one view allowed: it takes the width; the keyboard alone is at most 480 px. */
   .new .view > .p-touch { display: grid; grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: minmax(0, 1fr); gap: 16px; padding: 0 20px var(--low); }
-  .new .view > .p-touch.both > .pv, .new .view > .p-touch.both > .kb { display: flex; }
+  .new .view > .p-touch.both > .pv, .new .view > .p-touch.pad-on > .pv { display: flex; }
+  .new .view > .p-touch.both > .rcol { display: flex; grid-column: 2; }
+  .new .view > .p-touch.both .kb { display: flex; }
+  .new .view > .p-touch.both.numpad .kb { display: none; }
   .new .view > .p-touch:not(.both) { grid-template-columns: minmax(0, 1fr); }
-  .new .view > .p-touch.keys:not(.both) { grid-template-columns: minmax(0, 480px); justify-content: center; }
-  .new .view > .p-touch > .seg { display: none; }
+  .new .view > .p-touch:not(.both) > .rcol { grid-column: 1; }
+  .new .view > .p-touch.keys:not(.both), .new .view > .p-touch.numpad:not(.both) { grid-template-columns: minmax(0, 480px); justify-content: center; }
+  .new .view > .p-touch .nrow3 { display: none; }
+  .new .view > .p-touch .nrow2 { display: flex; }
+  .new .view > .p-touch.only > .rcol { grid-column: 1 / -1; }
   .new .duo .btn.drag { width: 96px; }
 
   /* The PC page on a tablet: 16 px between the parts, the power buttons 96 px high, the AI limits three across */
@@ -581,11 +818,35 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .view > .p-music.wide .mt { font-size: 19px; }
 }
 
+/* the side column: the readings two by two, and every AI limit in one box that scrolls. A tablet has it at the right; a phone
+   on its side has it too from 640 wide (below that the deck alone). The same rules for both. */
+@media (min-width: 740px) and (max-height: 480px), (min-width: 900px) and (min-height: 481px) {
+/* the side column: the readings two by two, and every AI limit in one box that scrolls */
+.new .side { display: flex; flex-direction: column; gap: 10px; grid-column: 2; min-width: 0; min-height: 0; }
+.new .side .grid2 { flex: none; }
+.new .side .big { font-size: 26px; }
+.new .side .sl { font-size: 13px; }
+.new .side .stat p { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.new .side .spark svg { height: 24px; }
+.new .side h3 { font-size: 15px; }
+.new .side .lim { flex: none; gap: 12px; }
+.new .view > .p-deck.noside { grid-template-columns: minmax(0, 1fr); }   /* the PC allows neither: the keys take the width */
+}
+
+/* a phone on its side, 740 wide or more: the deck at the left in its four columns, the readings at the right (the column
+   above). The pager is 8 px wider on each side, as the tablet's is, so that two trays never touch while swiping. */
+@media (min-width: 740px) and (max-height: 480px) {
+  .new .view > .p-deck { display: grid; grid-template-columns: minmax(0, 1fr) 286px; grid-template-rows: minmax(0, 1fr); gap: 14px; padding: 0 16px; }
+  .new .view > .p-deck > .pager { grid-column: 1; margin: 0 -8px; }
+  .new .panel { padding: 0 8px; }
+  .new .view > .p-deck.noside { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (min-width: 900px) and (max-width: 1099px) and (min-height: 481px) {
   /* a narrow tablet (1024 px): the side column, key padding and dock give up a little, so that names stay whole */
   .new .view > .p-deck { grid-template-columns: minmax(0, 1fr) 280px; }
   .new .tray { padding: 12px; }
-  .new .tray .grid { --gap: 12px; }
+  .new .panel { --tgap: 12px; --tpad: 12px; }   /* the gap and the tray's padding stay 12 here */
   .new .pwr .grid { --gap: 10px; }   /* the power keys keep 10 px; the Deck's tray has 12 here */
   .new .panel .cap { padding: 14px 10px 12px; }
   .new .side .stat { padding: 12px 10px; }
@@ -614,6 +875,7 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .tab { flex: 0 1 72px; }
   .new .top { grid-area: top; gap: 16px; padding: max(6px, var(--st) + 2px) 16px 6px; }
   .new .top .who { margin-right: auto; }
+  .new .top .now { margin-left: 0; }   /* the who's auto margin takes the room, so the time stands beside Settings */
   .new .seg2 { display: flex; flex: 1; }
   .new .view { grid-area: view; }
   .new .view > .p-deck, .new .view > .p-touch, .new .view > .p-pc { padding-bottom: var(--low); }
@@ -628,6 +890,28 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
   .new .view > .p-music .mrow .bigplay .cap { min-height: 56px; }
   /* a phone on its side: the pad and the Left, Drag and Right column sit side by side; the keyboard scrolls */
   .new .pv { flex-direction: row; }
+  /* on its side the pad stays at the left, the keyboard or the numpad at the right (340 px) */
+  .new .view > .p-touch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); grid-template-rows: minmax(0, 1fr); gap: 14px; padding: 0 16px var(--low); }
+  .new .view > .p-touch:not(.both) { grid-template-columns: minmax(0, 1fr); }
+  .new .view > .p-touch.keys:not(.both), .new .view > .p-touch.numpad:not(.both) { grid-template-columns: minmax(0, 480px); justify-content: center; }
+  .new .view > .p-touch.both > .pv, .new .view > .p-touch.pad-on > .pv { display: flex; }
+  .new .view > .p-touch.both > .rcol { display: flex; grid-column: 2; }
+  .new .view > .p-touch.both .kb { display: flex; }
+  .new .view > .p-touch.both.numpad .kb { display: none; }
+  .new .view > .p-touch .nrow3 { display: none; }
+  .new .view > .p-touch .nrow2 { display: flex; }
+  .new .view > .p-touch.only > .rcol { grid-column: 1 / -1; }
+  .new .view > .p-touch.only { padding: max(8px, var(--st) + 4px) max(16px, var(--sr) + 8px) max(12px, var(--sb)) max(16px, var(--sl) + 8px); }
+  .new .np-key.bump .cap::after { bottom: 4px; }
+  /* the pad takes the left part, the Left, Drag and Right row under it; the row of two stands in the header (placed by touch.js) */
+  .new .view > .p-touch.both > .pv { flex-direction: column; }
+  .new .view > .p-touch.both .pv .duo { flex-direction: row; width: auto; gap: 10px; }
+  .new .view > .p-touch.both .pv .duo .btn .cap { min-height: 52px; }
+  .new .view > .p-touch.both .duo .btn.drag { flex: 0 0 68px; width: 68px; }
+  .new .top > .nrow2 { display: flex; align-items: center; gap: 8px; flex: 0 1 340px; min-width: 0; margin: 0 auto; }
+  .new .top > .nrow2 > .seg { flex: 1 1 auto; min-width: 0; }
+  .new .top > .nrow2 .nfull { display: none; }
+  .new .view > .p-touch .rcol { min-width: 0; }
   .new .pv .duo { flex-direction: column; width: 120px; }
   .new .pv .duo .btn .cap { min-height: 0; }
   .new .duo .btn.drag { flex: 0 0 68px; width: auto; }
@@ -645,7 +929,6 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 @media (max-height: 480px) {
   /* a phone on its side (480 high or less): no strip and no music bar, five keys in a row */
   .new .dock, .new .seg1, .new .strip { display: none; }
-  .new .panel .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
 @media (min-width: 481px) and (max-height: 380px) {
@@ -658,16 +941,14 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
    the tablet column lists the chats above the AI limits, and the PC page lists them in full. A chat is a key: its program
    and picture, its title (one line; two where the key is narrow), its state word and its time. Words and colours per state
    are in design.md, section 5. */
-.new .readings.three { grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 0 0 51%; }
-.new .readings.three .rd { padding: 0 5px 0 3px; }
-.new .readings.three .rl { font-size: clamp(8.5px, 2.8vw, 11.5px); }   /* a narrow phone gives the label less room: the text gets smaller, not cut */
-.new .readings.three .v { font-size: 17px; }
-.new .chatnow, .new .chatside { flex: 1; min-width: 0; display: flex; gap: 6px; }
-.new .chatnow { margin-left: 8px; }
-.new .chatnow > .chat, .new .chatside > .chat { flex: 1 1 0; min-width: 0; height: 100%; }
-.new .chatnow > .chatmore, .new .chatside > .chatmore { flex: none; width: 46px; height: 100%; }
-.new .chatnow > [hidden], .new .chatside > [hidden] { display: none; }
-.new .key.chatback { flex: none; width: 36px; height: 100%; --r: 14px; }
+.new .qrow > .rchat { flex: 0 0 220px; }
+.new .rchat > .rchatkey { flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 10px; border: 0; border-radius: 12px; background: #172135; box-shadow: 0 3px 0 #0A101D; color: #E6ECF7; font: inherit; text-align: left; }
+.new .rchat > .rchatkey.needs { box-shadow: 0 3px 0 #8A6420, inset 0 0 0 1.5px #FFBE55; }
+.new .rchat .rc-who, .new .rchat .rc-state { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new .rchat .rc-who { font-size: 14px; font-weight: 500; line-height: 1.2; }
+.new .rchat .rc-state { font-size: 12.5px; line-height: 1.2; color: var(--soft); }
+.new .rchat > .chatmore { flex: none; width: 46px; height: 100%; }
+.new .rchat > [hidden] { display: none; }
 .new .chatbox { display: flex; flex-direction: column; gap: 8px; padding: 10px 8px 8px; }
 .new .chatbox h3 { padding: 0 6px; font-size: 15px; font-weight: 500; }
 .new .chatlist { display: flex; flex-direction: column; gap: 6px; }
@@ -745,4 +1026,383 @@ html, body, #app { height: 100%; height: 100dvh; overflow: hidden; overscroll-be
 /* the tablet column: the chats box stays whole; the AI limits box is shown only when its heading and two lines fit
    (deck/side.js decides), and then it takes the room that is left and scrolls inside */
 .new .side .chatbox { flex: none; }
-.new .side .lim { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }   /* its heading and two lines are always in view; the rest scrolls inside the box */
+.new .side .lim { flex: none; }
+
+/* ---- The tablet's keys (docs/features/tiles.md, addition 2; the mock-up's tablet is the measure). The short key's rules are
+   for a phone; here they give way. From 900 wide: padding 16 18 14, picture 40, the lamp 16 px in (a third larger, as it is),
+   name 19 on keys, wheels and sliders, the wheel 44 high. From 600 to 899: padding 14, picture 28, name 15.5. A one of a few
+   has its outer corners round (20) and its inner ones 4, also while a part is lit. */
+@media (min-width: 900px) and (min-height: 481px) {
+  .new .panel .grid.short .cap { padding: 16px 18px 14px; }
+  .new .panel .grid.short .ic svg { width: 40px; height: 40px; }
+  .new .panel .grid.short .key .nm { font-size: 19px; }
+  .new .panel .grid.short .lamp { top: 16px; right: 16px; transform: scale(1.33); transform-origin: top right; }
+  .new .panel .ctl .h { height: 26px; font-size: 19px; }
+  .new .panel .ctl .h .ic svg { width: 22px; height: 22px; }
+  .new .panel .ctl .wheel canvas { height: 44px; }
+}
+@media (min-width: 600px) and (min-height: 481px) {
+  .new .panel .one .key { --r: 4px; }
+  .new .panel .one .key:first-child { --r: 20px 4px 4px 20px; }
+  .new .panel .one .key:last-child { --r: 4px 20px 20px 4px; }
+  .new .panel .one .key:first-child:last-child { --r: 20px; }
+}
+@media (min-width: 600px) and (max-width: 899px) and (min-height: 481px) {
+  .new .panel .grid.short .cap { padding: 14px; }
+  .new .panel .grid.short .ic svg { width: 28px; height: 28px; }
+}
+
+/* The Music tile (4 by 2) and the AI limits tile (2 by 1) on the Deck (deck/music-tile.js, deck/limits-tile.js). A tile of
+   a new kind is a key without a side of its own: it keeps the key's corner and the room of its lip, and its face is one
+   panel. The sizes follow the tile, not the window: the tile is a size container, and each kind has three tiers by its own
+   width (the music tile is 4 tiles wide, the limits tile 2): small (a phone of 320 wide), the phone's normal one, and the
+   tablet's (tiles of 150; a tile of 125 gets the tablet's words and a cover that fits its height). Everything in a tile
+   stays at least 5 px from the tile's edges; the lip under the face is the room at the bottom. */
+.new .key.own { cursor: default; container: tile / size; }
+.new .key.own::before { display: none; }
+.new .own > .face { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; border-radius: var(--r); background: var(--panel); }
+.new .mus > .face { justify-content: space-between; padding: 8px; --cv: min(100px, calc(100cqh - 64px)); }
+.new .mtop { display: flex; gap: 12px; min-height: 0; flex: 1; }
+.new .mtop .cover { width: var(--cv); height: var(--cv); }
+.new .mcol { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.new .mbtns { display: flex; gap: 6px; }
+.new .mus .info { min-width: 0; }
+.new .mus .fader { flex: none; }
+.new .mus .cover { position: relative; border-radius: 10px; }
+.new .mus .key.btn { min-height: 0; --lip: 4px; --r: 12px; }
+.new .mus .key.btn .cap { min-height: 44px; padding: 0; }
+.new .mus .key.btn .ic svg { width: 20px; height: 20px; }
+.new .mus .key.btn.square { width: 46px; }
+.new .mus .key[aria-disabled=true] { --y: var(--lip); cursor: default; }
+.new .mus .key[aria-disabled=true] .cap { background: #1B253A; color: var(--soft); box-shadow: none; }
+.new .mus .key[aria-disabled=true] .ic { color: var(--soft); }
+.new .mus.offline .fader { pointer-events: none; }
+.new .mus .ttl, .new .mus .art { font-size: 15.5px; }
+.new .mus .art { font-size: 13px; }
+/* the AI limits: sunk, because it only shows (the resting timer's look) */
+/* the AI limits (2 by 1): sunk, because it only shows. The head is the program's name and "resets in"; one row for each limit:
+   period, used percent and time to the reset, a meter under it in the service's colour. Three rows fit down to 360 wide; at 320
+   two (the JS chooses). The sizes follow the tile's own width, the same tiers as the other tiles. */
+/* the tiers by the tile's own width. Medium (a phone of 412 wide, 176 x 84): three rows, and their words at 11 px or more */
+/* the AI limits (2 by 1): sunk, because it only shows. The face is the whole tile: no side, so nothing is lost at the bottom. One row
+   for each limit: period, percent and time on one line, the meter under it inside the row. Medium phones (400 and more) have rows of
+   18 px, phones under 400 wide rows of 16 px (the mock-up's narrow rule). Three rows fit down to 360; at 320 two (the JS chooses). */
+.new .key.own.lims { padding-bottom: 0; }
+.new .lims > .face { justify-content: center; gap: 0; padding: 0 10px; background: #0E1628; box-shadow: inset 0 0 0 1.5px #2A3753; }
+.new .lims .lhead { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
+.new .lims .hd { flex: 1 1 auto; min-width: 0; font-weight: 500; font-size: 13px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new .lims .rs { flex: none; font-size: 11px; line-height: 14px; color: var(--soft); white-space: nowrap; }
+.new .lims .cells { display: flex; flex-direction: column; min-height: 0; }
+.new .lims .cells.one { justify-content: center; }
+.new .lims .rw { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 15px 3px; column-gap: 6px; align-items: baseline; min-width: 0; }
+.new .lims .pd { min-width: 0; font-size: 13px; line-height: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new .lims .pc { font-size: 14px; line-height: 15px; font-weight: 500; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.new .lims .pc.bad { color: #FF3B2F; }
+.new .lims .tm { font-size: 11px; line-height: 15px; color: var(--soft); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.new .lims .rw .meter { grid-column: 1 / -1; grid-row: 2; height: 3px; margin: 0; }
+.new .lims .rw.old .pd, .new .lims .rw.old .pc, .new .lims .rw.old .tm { color: var(--soft); }
+.new .lims .rw.old .pc { font-weight: 400; }
+.new .lims .rw.old .meter { background: #1C2740; }
+.new .lims .rw.old .meter i { background: #3A4867; }
+.new .lims .note { margin: 0; padding: 0; font-size: 13px; line-height: 16px; color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.new .lims .note.off { font-style: normal; }
+.new .lims .cells.one .rw { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; row-gap: 2px; }
+.new .lims .cells.one .pd { grid-area: 1 / 1; font-size: 15px; line-height: 18px; }
+.new .lims .cells.one .tm { grid-area: 2 / 1; text-align: left; font-size: 13px; line-height: 16px; }
+.new .lims .cells.one .pc { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: 26px; line-height: 28px; }
+.new .lims .cells.one .meter { grid-area: 3 / 1 / 4 / 3; height: 6px; margin-top: 3px; }
+/* under 400 wide (phones): 16 px rows, 12 px names, 2 px meters */
+@media (max-width: 399px) {
+  .new .lims .hd { font-size: 12px; line-height: 14px; }
+  .new .lims .rw { grid-template-rows: 14px 2px; }
+  .new .lims .pd { font-size: 12.5px; line-height: 14px; }
+  .new .lims .pc { font-size: 13px; line-height: 14px; }
+  .new .lims .tm { font-size: 11px; line-height: 14px; }
+  .new .lims .rw .meter { height: 2px; }
+  .new .lims .note { font-size: 12.5px; line-height: 15px; }
+  .new .lims .cells.one .rw { grid-template-rows: 14px 13px 4px; row-gap: 0; }
+  .new .lims .cells.one .pd { font-size: 12.5px; line-height: 14px; }
+  .new .lims .cells.one .tm { font-size: 11px; line-height: 13px; }
+  .new .lims .cells.one .pc { font-size: 22px; line-height: 24px; }
+  .new .lims .cells.one .meter { height: 4px; margin-top: 2px; }
+}
+/* the tablet's tier: a tile of 290 wide and more (tiles of 150): large words and percents */
+@container tile (min-width: 290px) {
+  .new .lims > .face { gap: 6px; padding: 6px 12px; }
+  .new .lims .hd { font-size: 19px; line-height: 20px; }
+  .new .lims .rs { font-size: 14px; line-height: 18px; }
+  .new .lims .cells { gap: 4px; }
+  /* the first line of a row is as tall as its largest word (the percent), the meter sits 3px under it */
+  .new .lims .rw { grid-template-rows: 22px 5px; row-gap: 3px; }
+  .new .lims .cells.two .rw { grid-template-rows: 26px 5px; }
+  .new .lims .pd { font-size: 15px; line-height: 18px; }
+  .new .lims .pc { font-size: 20px; line-height: 22px; }
+  .new .lims .tm { font-size: 13px; line-height: 18px; }
+  .new .lims .rw .meter { height: 5px; margin: 0; }
+  .new .lims .cells.two .pc { font-size: 24px; line-height: 26px; }
+  .new .lims .note { font-size: 15px; line-height: 19px; }
+}
+/* the tablet's tier: the music tile at 500 wide or more (tiles of 125 and 150), the limits tile at 290 or more */
+@container tile (min-width: 500px) {
+  .new .mus > .face { padding: 16px; --cv: min(214px, calc(100cqh - 80px)); }
+  .new .mtop { gap: 16px; }
+  .new .mcol { gap: 24px; }
+  .new .mbtns { gap: 12px; }
+  .new .mus .ttl { font-size: 19px; }
+  .new .mus .art { font-size: 14px; }
+  .new .mus .key.btn.square { width: 56px; }
+  .new .mus .key.btn .cap { min-height: 52px; }
+}
+/* the small tier: a phone of 320 wide (the music tile 330 wide or less, the limits tile 170 or less). The cover and the line
+   give way first, then the words and the gaps. The buttons are 38 high at least; the handle is whole in its slot's room. */
+@container tile (max-width: 330px) {
+  .new .mus > .face { padding: 5px 5px 0; --cv: 60px; }
+  .new .mcol { gap: 2px; }
+  .new .mbtns { gap: 4px; }
+  .new .mus .key.btn.square { width: 42px; }
+  .new .mus .key.btn .cap { min-height: 38px; }
+  .new .mus .ttl { font-size: 13px; line-height: 16px; }
+  .new .mus .art { font-size: 11px; line-height: 13px; }
+  .new .mus .fader { height: 38px; }
+  .new .mus .fader .slot { top: 12px; height: 12px; }
+  .new .mus .fader .knob { top: 0; height: 30px; --w: 26px; box-shadow: 0 4px 0 #6E7A93, inset 0 1.5px 0 #fff; }
+  .new .mus .fader .knob::after { top: 7px; bottom: 7px; }
+}
+
+/* 320 wide: the row of three words stays whole (smaller type and sides) */
+@media (max-width: 339px) {
+  .new .view > .p-touch { padding-left: 10px; padding-right: 10px; }
+  .new .p-touch .nrow3 { gap: 6px; }
+  .new .p-touch .nrow3 .segrow button, .new .top > .nrow2 .segrow button { font-size: 13.5px; padding-left: 4px; padding-right: 4px; }
+}
+
+/* the mock-up's side: the button "Only the numpad" beside the row in the header, when the header has the width for it */
+@media (min-width: 640px) and (max-height: 480px) {
+  .new .top > .nrow2 .nfull { display: inline-flex; }
+}
+
+/* The timer tile (deck/timer-tile.js): 1 by 1, sunk while it rests, as the AI limits tile is. Resting, the words stand at the
+   bottom left with the stopwatch at the top left and the arrow at the top right (a tap opens the list). Running, the time is
+   in the middle, the name under it, and the edge is what is left: it empties clockwise from the top (--gone, moved by a
+   transition of one second). Up it is light lilac with the name and "Time is up". Sizes follow the tile (container units). */
+@property --gone { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+.new .tmr { transition: --gone 1s linear; }
+.new .tmr > .face { position: relative; width: 100%; padding: 9px; border: 0; font: inherit; color: var(--soft); text-align: left; background: #0E1628; box-shadow: inset 0 0 0 1.5px #2A3753; justify-content: flex-end; }
+.new .tmr .ic { position: absolute; left: 9px; top: 9px; display: block; width: 22px; height: 22px; color: #AC93FF; }
+.new .tmr .ic svg { display: block; width: 100%; height: 100%; }
+.new .tmr .arrow { position: absolute; right: 8px; top: 10px; display: block; width: 14px; height: 14px; color: var(--soft); }
+.new .tmr .arrow svg { display: block; width: 100%; height: 100%; }
+.new .tmr.shows .arrow, .new .tmr[data-state=up] .arrow { display: none; }
+.new .tmr .mid { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; min-width: 0; width: 100%; height: 100%; }
+.new .tmr .word { display: block; font-size: clamp(11px, 15cqw, 15px); font-weight: 500; line-height: 1.15; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: "..."; }
+.new .tmr .word:empty { display: none; }
+.new .tmr .tv { display: block; max-width: 100%; overflow: hidden; text-overflow: "..."; white-space: nowrap; font-size: clamp(15px, 21cqw, 40px); font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; color: var(--text); }
+.new .tmr .tv:empty { display: none; }
+.new .tmr .tn { display: block; max-width: 100%; overflow: hidden; text-overflow: "..."; white-space: nowrap; font-size: clamp(11px, 12.5cqw, 16px); line-height: 1.2; color: var(--soft); }
+.new .tmr .tn:empty { display: none; }
+.new .tmr[data-state=run] > .face { padding: 5px; justify-content: center; background: conic-gradient(from 0deg, #241E4D var(--gone), #AC93FF 0); }
+.new .tmr[data-state=run] > .face::before { content: ""; position: absolute; inset: 5px; border-radius: 11px; background: #0E1628; }
+.new .tmr[data-state=run] .ic, .new .tmr[data-state=run] .arrow { display: none; }
+.new .tmr[data-state=run] .mid { align-items: center; justify-content: center; gap: 3px; text-align: center; padding: 0 8px; }
+.new .tmr[data-state=run] .tv { font-size: clamp(15px, 24cqw, 46px); }
+.new .tmr.hours .tv { font-size: clamp(12px, 17cqw, 30px); }
+.new .tmr[data-state=up] > .face { background: #AC93FF; box-shadow: none; color: var(--ink); }
+.new .tmr[data-state=up] .ic { color: var(--ink); }
+.new .tmr[data-state=up] .tv { font-size: clamp(14px, 17cqw, 30px); color: var(--ink); }
+.new .tmr[data-state=up] .tn { color: var(--ink); }
+.new .tmr.offline > .face, .new .tmr[data-state=up].offline > .face { background: #1B253A; box-shadow: none; color: var(--soft); }
+.new .tmr.offline .tv, .new .tmr.offline .word, .new .tmr.offline .ic { color: var(--soft); }
+.new .tmr > .face[aria-disabled=true] { cursor: default; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .new .tmr { transition: none; } }
+
+/* the timer's list: the minus and plus beside the large time; the time in the middle is the sheet's own */
+.new .tmsheet { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+.new .tmsheet h2 { margin-bottom: 4px; }
+.new .tmsheet h3 { margin: 0 0 6px; font-size: 16px; font-weight: 500; }
+.new .tmsheet .nmwell { height: 48px; border-radius: 14px; background: var(--well); }
+.new .tmsheet .nmwell .field { height: 48px; padding: 0 14px; }
+.new .tmsheet .timerow { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; gap: 10px; }
+.new .tmsheet .bigtime { margin: 4px 0 8px; text-align: center; font-size: 54px; font-weight: 300; font-variant-numeric: tabular-nums; }
+.new .tmsheet .times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.new .tmsheet .acts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.new .tmsheet .acts.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.new .tmsheet .note { min-height: 0; margin: 0; font-size: 14px; color: #FF7A66; }
+.new .tmsheet .note:empty { display: none; }
+/* the phone's keyboard must not cover Start: the sheet rises by the keyboard's height (set by the list) */
+.new .sheet:has(.tmsheet) { bottom: var(--kb, 0px); transition: bottom .2s ease; }
+
+/* the calm clock's timer line: grey, with an amber dot when the timer is up (deck/timer-model.js calmTimerLine) */
+.new .calm .tl { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; font-size: 17px; color: #8492B0; }
+.new .calm .tl[hidden] { display: none; }
+/* ---- alerts (deck/alert-key.js, deck/alerts-sheet.js): a waiting one is amber and lit; the others are sunk and grey, with the
+   picture in its colour (--b). A tap opens it, so the row is pressable at its full width. */
+.new .al { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 52px; padding: 0 14px; border: 0; border-radius: 12px; color: #E6ECF7; background: #172135; box-shadow: 0 3px 0 #0A101D; font: inherit; font-size: 15px; text-align: left; }
+.new .al .ic { flex: none; width: 20px; height: 20px; color: var(--b); }
+.new .al .ic svg { display: block; width: 20px; height: 20px; }
+.new .al .x { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new .al .q { flex: none; font-size: 13px; color: var(--soft); }
+.new .al .n { flex: none; min-width: 34px; padding: 3px 8px; border-radius: 9px; background: #2E3B56; color: var(--text); font-size: 13px; font-weight: 500; text-align: center; }
+.new .al.hot { color: #0B1120; background: #FFBE55; box-shadow: 0 4px 0 #8A6420, inset 0 1px 0 rgba(255, 255, 255, .4); }
+.new .al.hot .ic { color: #0B1120; }
+.new .al.hot .q { color: #4B3410; }
+.new .al.hot .n { background: #0B1120; color: #FFBE55; }
+.new .alsheet { display: flex; flex-direction: column; gap: 10px; padding-bottom: 8px; }
+.new .alhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.new .alhead h2 { margin: 0; }
+.new .alclear { flex: none; min-height: 44px; }
+.new .alclear[hidden] { display: none; }
+.new .alslist { display: flex; flex-direction: column; gap: 8px; }
+.new .alslist .al { min-height: 56px; }
+.new .alslist .al .x { white-space: normal; line-height: 1.25; }
+.new .alnone[hidden] { display: none; }
+/* the ringing timer's key (deck/ring-key.js): amber and lit like a waiting alert; the name is cut with dots, "tap to stop" never */
+.new .ringkey .x { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+.new .ringkey .rn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new .ringkey .rt { flex: none; white-space: nowrap; }
+.new .qrow > .ringcell .rn { max-width: 9em; }
+.new .ringlist { display: flex; flex-direction: column; gap: 8px; }
+.new .ringlist[hidden] { display: none; }
+/* the order sheets (deck/order-sheet.js): the row at the top, and the tablet's right side. A row has a handle, its name and
+   a note, and a switch; a dragged row lifts. */
+.new .olist { display: flex; flex-direction: column; }
+.new .osheet .intro { margin: 4px 0 8px; }
+.new .pick { display: flex; align-items: center; gap: 10px; min-height: 56px; border-top: 1px solid var(--line); }
+.new .pick:first-child { border-top: 0; }
+.new .pick.drag { position: relative; z-index: 1; background: #2E3B56; border-radius: 12px; }
+.new .pick .grip { flex: none; width: 44px; height: 44px; margin-left: -8px; border: 0; background: none; color: #5E6B88; font-size: 18px; letter-spacing: -2px; touch-action: none; cursor: grab; }
+.new .pick .grip[aria-disabled="true"] { color: #2E3B56; cursor: default; }
+.new .pick .nm2 { flex: 1; min-width: 0; font-size: 16px; }
+.new .pick .sl { font-size: 13px; }
+.new .pick .switch { flex: none; }
+/* the tablet's right side (deck/side.js): the sections scroll inside the column; Edit stays below them */
+.new .sidelist { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
+.new .sidelist > [hidden] { display: none; }
+.new .side .sidebtn { flex: none; margin-top: auto; }
+.new .side .sidebtn .cap { justify-content: center; }
+.new .als { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.new .als .hd { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.new .als h3 { font-size: 15px; font-weight: 500; }
+.new .alslist { display: flex; flex-direction: column; gap: 6px; }
+.new .alslist .al { min-height: 46px; padding: 0 10px; }
+.new .alslist .al .x { font-size: 13.5px; white-space: normal; line-height: 1.2; }
+.new .almore { min-height: 32px; padding: 0 4px; border: 0; background: none; color: var(--soft); font: inherit; font-size: 13px; }
+.new .tmbox { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.new .tmbox h3 { font-size: 15px; font-weight: 500; }
+.new .tmlines { display: flex; flex-direction: column; gap: 6px; }
+.new .tmline { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; padding: 0 12px; border: 0; border-radius: 12px; background: #0E1628; box-shadow: inset 0 0 0 1.5px #2A3753; color: var(--text); font: inherit; text-align: left; }
+.new .tmline .t14 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new .tmline .tmtime { flex: none; font-size: 17px; font-weight: 500; }
+/* the Right side row in Settings: a tablet only */
+.new .setrow.tabletonly { display: none; }
+@media (min-width: 900px) and (min-height: 481px) { .new .setrow.tabletonly { display: flex; } }
+.new .calm .tl i { flex: none; display: block; width: 9px; height: 9px; border-radius: 50%; background: #FFBE55; }
+.new .calm .tl i[hidden] { display: none; }
+.new .calm.night .tl .w[hidden] { display: none; }
+@media (min-width: 900px) and (min-height: 481px) { .new .calm .tl { font-size: 22px; } }
+/* the timer tile on a tablet: the stopwatch 34px, the words 19px and 16px, the face's padding 16 by 18 (deck/timer-tile.js) */
+@media (min-width: 900px) and (min-height: 481px) {
+  .new .tmr > .face { padding: 16px 18px; }
+  .new .tmr .ic { left: 18px; top: 18px; width: 34px; height: 34px; }
+  .new .tmr .arrow { right: 14px; top: 16px; width: 18px; height: 18px; }
+  .new .tmr .word { font-size: 19px; }
+  .new .tmr .tn { font-size: 16px; }
+  .new .tmr .tv { font-size: clamp(19px, 22cqw, 46px); }
+  .new .tmr[data-state=run] > .face { padding: 6px; }
+  .new .tmr[data-state=run] > .face::before { inset: 6px; }
+  .new .tmr[data-state=run] .tv { font-size: clamp(30px, 34cqw, 46px); font-weight: 400; }
+  .new .tmr[data-state=up] .tv { font-size: 19px; }
+  .new .tmr.named[data-state=up] .tv { font-size: 26px; }
+  .new .tmr.hours .tv { font-size: 30px; }
+}
+/* a small timer tile (under 80px, a phone of 320 wide): the stopwatch and the arrow shrink, the words and the name follow */
+@container tile (max-width: 80px) {
+  .new .tmr > .face { padding: 6px; }
+  .new .tmr .ic { left: 6px; top: 6px; width: 16px; height: 16px; }
+  .new .tmr .arrow { right: 5px; top: 6px; width: 11px; height: 11px; }
+  .new .tmr .word { font-size: 12px; }
+  .new .tmr .tn { font-size: 11px; }
+  .new .tmr .tv { font-size: 14px; }
+  .new .tmr[data-state=run] .tv { font-size: 15px; }
+  .new .tmr.hours .tv { font-size: 11px; }
+  .new .tmr[data-state=up] .tv { font-size: 13px; }
+}
+/* the timer's list on a tablet is a card in the middle of the screen, not a sheet from the bottom (the scrim still closes it) */
+@media (min-width: 900px) and (min-height: 481px) {
+  .new .sheet:has(.tmsheet) { inset: 0; max-height: none; padding: 0; background: none; box-shadow: none; border-radius: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .new .sheet:has(.tmsheet) .grab { display: none; }
+  .new .sheet:has(.tmsheet) .body { pointer-events: auto; box-sizing: border-box; width: min(480px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; padding: 20px 22px; border-radius: 26px; background: #1B2740; box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .1); }
+}
+.new .tmr[data-state=up] .tv { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* The ringing (deck/timer-tile.js, class .ring): up and the PC rings, the face goes between the two lilacs every half second
+   (a cycle a second), the bell shakes once a second, and a glow outside the edge grows and fades in the same beat. It ends
+   after 30 s or with a tap, and then the tile stands still. Nothing of it animates while the tile does not ring. */
+@keyframes tmr-ring { from { background: #AC93FF; } to { background: #EDE7FF; } }
+@keyframes tmr-glow { from { opacity: .35; transform: scale(.97); } to { opacity: 1; transform: scale(1.03); } }
+@keyframes tmr-shake { 0%, 60%, 100% { transform: rotate(0deg); } 66% { transform: rotate(-12deg); } 74% { transform: rotate(10deg); } 82% { transform: rotate(-6deg); } 90% { transform: rotate(3deg); } }
+.new .tmr.ring { isolation: isolate; }
+.new .tmr.ring > .face { animation: tmr-ring .5s ease-in-out infinite alternate; }
+.new .tmr.ring::after { content: ""; position: absolute; inset: -7px; z-index: -1; border-radius: calc(var(--r) + 7px); box-shadow: 0 0 0 2px #AC93FF, 0 0 14px 3px rgba(172, 147, 255, .6); pointer-events: none; animation: tmr-glow .5s ease-in-out infinite alternate; }
+.new .tmr.ring .ic { transform-origin: 50% 10%; animation: tmr-shake 1s ease-in-out infinite; }
+.new .tmr.ring .tn { font-weight: 700; white-space: normal; }   /* "Tap to stop" is bold and never cut: it may take two lines on a small tile */
+.new .tmr.ring .tv { white-space: nowrap; }   /* the bell takes the top: a phone's name and "Time is up" keep one line (the name is cut with dots) */
+.new .tmr.ring:not(.named) .tv { font-size: clamp(11px, 15cqw, 16px); }
+@container tile (max-width: 80px) {
+  .new .tmr.named[data-state=up] .tv { display: block; white-space: nowrap; }   /* under 80px a name keeps one line */
+}
+/* The ringing tile on a phone. The bell stands at the top left, where the neighbours' pictures stand, and "Tap to stop" is bold
+   at the foot, at the distance from the edge that the neighbours' words have. The name is normal, one line (cut with dots;
+   "Time is up" may take two). Under 64px (a phone of 320) the words stay under the bell as they were. From 64px (360, 390) the
+   name is beside the bell at the top. From 80px (412) the name stands above "Tap to stop" at the foot. The tablet sets its own. */
+.new .tmr.ring .mid { justify-content: flex-start; }
+@container tile (max-width: 63.9px) {
+  .new .tmr.ring > .face { padding: 4px; }
+  .new .tmr.ring .ic { left: 5px; top: 5px; width: 12px; height: 12px; }
+  .new .tmr.ring .tv { padding-left: 20px; font-size: clamp(11px, 14cqw, 13px); line-height: 1; }
+  .new .tmr.ring:not(.named) .tv { font-size: clamp(10px, 13cqw, 12px); white-space: normal; }
+  .new .tmr.ring .tn { font-size: clamp(13px, 16cqw, 16px); line-height: 1; margin-top: 6px; }
+  .new .tmr.ring:not(.named) .tn { margin-top: 1px; }
+}
+@container tile (min-width: 64px) and (max-width: 80px) {
+  .new .tmr.ring > .face { padding: 6px; }
+  .new .tmr.ring .mid { justify-content: space-between; }
+  .new .tmr.ring .ic { left: 6px; top: 6px; width: 14px; height: 14px; }
+  .new .tmr.ring .tv { padding-left: 22px; font-size: clamp(11px, 14cqw, 13px); line-height: 1; }
+  .new .tmr.ring:not(.named) .tv { font-size: clamp(10px, 13cqw, 12px); white-space: normal; }
+  .new .tmr.ring .tn { font-size: clamp(13px, 16cqw, 16px); line-height: 1; margin-top: 0; }
+}
+/* Every tile of 80px and wider (412, the tablets, a phone on its side): the bell and the padding are the resting timer's (its
+   stopwatch and its words stand in the same places), the name stands above "Tap to stop" at the foot, one line each. The name
+   is normal, cut with dots; "Tap to stop" is bold, 12px to 16px (16px is the most that fits a 127px tile, 18px padding). */
+@container tile (min-width: 80.1px) {
+  .new .tmr.ring .mid { justify-content: flex-end; }
+  .new .tmr.ring .tv { padding-left: 0; line-height: 1.1; white-space: nowrap; }
+  .new .tmr.ring.named .tv { font-size: clamp(12px, 13cqw, 20px); }   /* more than the static tablet rule for a name (.named[data-state=up]) */
+  .new .tmr.ring:not(.named) .tv { font-size: clamp(12px, 15cqw, 18px); }
+  .new .tmr.ring .tn { font-size: clamp(12px, 12.6cqw, 16px); line-height: 1.05; margin-top: 2px; max-width: none; margin-right: -4px; }   /* one line: the tap words may reach 4px into the padding */
+}
+/* the bell is drawn in its box, not at the 20px of a small grid's keys (look: .new .panel .grid.short .key .ic svg) */
+.new .panel .grid .tmr.ring .ic svg { width: 100%; height: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .new .tmr.ring > .face { animation: none; box-shadow: inset 0 0 0 4px #EDE7FF; }
+  .new .tmr.ring .ic { animation: none; }
+  .new .tmr.ring::after { display: none; }
+}
+
+/* a phone tile under 66px wide cannot keep "Set timer" on one line: the words may take two (at 320) */
+@container tile (max-width: 66px) {
+  .new .tmr .word { white-space: normal; }
+}
+
+/* the Gestures sheet on a tablet: a card with two columns; on a phone on its side the two columns and no card (the rules of the
+   Gestures list, placed last so that the sheet widths above do not win) */
+@media (min-width: 900px) and (min-height: 481px) {
+  .new .sheet:has(.gest) { inset: 0; max-width: none; max-height: none; padding: 0; background: none; box-shadow: none; border-radius: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .new .sheet:has(.gest) .grab { display: none; }
+  .new .sheet:has(.gest) .body { pointer-events: auto; box-sizing: border-box; width: min(800px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; padding: 20px 28px; border-radius: 26px; background: #1B2740; box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .1); }
+}
+@media (min-width: 900px) and (min-height: 481px), (min-width: 481px) and (max-height: 480px) {
+  .new .gest-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+  .new .gest-col { display: flex; flex-direction: column; min-width: 0; }
+  .new .gest-group { order: 0; }
+}
+

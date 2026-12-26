@@ -3,7 +3,8 @@
 //! the keyboard on the left is what is chosen, and so what the column changes.
 
 use deck_host::macros::MacroStore;
-use deck_host::macros::places::{Place, stepped};
+use deck_host::macros::places::Place;
+use deck_host::macros::tiles::stepped;
 use eframe::egui::{Event, FocusDirection, Id, Key, Modifiers, Rect, Response, Ui};
 
 use super::controls::{self, KeyRoute};
@@ -341,18 +342,11 @@ impl ButtonsView {
                 let Some(item) = items.get(from).filter(|_| from < cells.places.len()) else {
                     return false;
                 };
-                let after = stepped(
-                    &cells.spans,
-                    &cells.places,
-                    from,
-                    rows,
-                    across,
-                    cells.columns,
-                );
+                let after = stepped(&cells.sizes, &cells.places, from, rows, across);
                 let Some(after) = after else {
                     return false;
                 };
-                if let Err(error) = self.write_places(store, items, &after) {
+                if let Err(error) = self.write_places(store, items, &cells.sizes, &after) {
                     self.notice(format!("Could not save that. {error}"), snap.clock);
                 }
                 self.chosen = Some(item.clone());

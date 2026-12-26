@@ -173,7 +173,7 @@ fn run_frame(
 }
 
 /// The centre of the second key of a 1200 x 760 window's deck: the first row, second place.
-const SECOND_KEY: egui::Pos2 = egui::pos2(307.0, 269.0);
+const SECOND_KEY: egui::Pos2 = egui::pos2(350.0, 224.0);
 
 fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
     vec![

@@ -4,7 +4,7 @@
 // while the PC keeps the macro, and gives it each list the PC sends.
 import { h, setText, drawIcon, wheel, fader, deckKey } from '../look/core.js';
 import {
-  readOf, failWord, percentText, createSetSender, createTurnSender, stepCounter, spanOf, createLevelView,
+  readOf, failWord, percentText, createSetSender, createTurnSender, stepCounter, createLevelView,
 } from './level-model.js';
 import { nearestColour, pictureFor } from './model.js';
 
@@ -16,7 +16,7 @@ const BLIND_SAID = 'Turn to press keys';
  * `kind` is 'wheel', 'slider' or 'one'; `blind` a wheel of keys. `store` is the app store (setLevel, turnKeys, choose);
  * `repaint()` asks the Deck to paint again, for the words that time out. Returns the control: `el` (its element),
  * `kind`, `blind`, `update(macro, state, { online })` (state: the PC's MacroState, undefined when not known yet),
- * `place(cols)`, `letGo()` (a finger on it lets go), `stop()` and `reset()` (another PC).
+ * `letGo()` (a finger on it lets go), `stop()` and `reset()` (another PC).
  */
 export function createLevel({ id, kind, blind = false, store, repaint }) {
   let macro = null, read = { value: null, word: null, chosen: null, missing: [] }, online = false, away = true;
@@ -210,12 +210,6 @@ export function createLevel({ id, kind, blind = false, store, repaint }) {
     });
   }
 
-  /** The span in the Deck's grid, for the row's width. A one of a few is as many columns as it has parts. */
-  function place(cols) {
-    const parts = kind === 'one' ? Math.max(1, (macro?.choices ?? []).length) : 0;
-    card.style.gridColumn = `span ${spanOf(kind, { parts, cols })}`;
-  }
-
   /** A finger on it lets go now (the device turned, the page was left): what it has is kept and sent. */
   function letGo() {
     if (kind === 'one') return;
@@ -234,5 +228,5 @@ export function createLevel({ id, kind, blind = false, store, repaint }) {
     counter.move(0);
   }
 
-  return { el: card, kind, blind, id, update, place, letGo, stop, reset, chooseOne };
+  return { el: card, kind, blind, id, update, letGo, stop, reset, chooseOne };
 }

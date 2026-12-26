@@ -27,6 +27,7 @@ import {
 import { createStateBox } from "./state-box.js";
 import { initialState, STREAM_NAMES } from "./state-shape.js";
 import { t } from "../ui/copy.js";
+import { shownAlerts } from "../deck/alert-words.js";
 
 export { initialState, STREAM_NAMES };
 
@@ -67,6 +68,8 @@ export function createStore(deps = {}) {
   const clock = deps.clock ?? defaultClock;
   const storage = deps.storage ?? browserStorage();
   const keys = deps.keys ?? deviceKeys;
+  // this device's own clock for the timers: the PC's countdown is counted from the moment a list came, not the device's time
+  const perfNow = deps.perfNow ?? (() => globalThis.performance.now());
   const location = deps.location ?? globalThis.location;
   const history = deps.history ?? globalThis.history;
   const eventTarget = deps.eventTarget ?? globalThis;
@@ -162,7 +165,8 @@ export function createStore(deps = {}) {
   /** Looks for the known PC, if there is one. It ends a search that already runs; a ready connection is left alone. */
   function lookForPc() {
     const identity = readIdentity(storage);
-    if (identity && !isReady()) connection.connectPaired(identity);
+    // A PC that ended the link with Disconnect is connected again only by "Connect again" or a load of the page.
+    if (identity && !isReady() && !connection.getStatus().disconnectedOnPc) connection.connectPaired(identity);
   }
 
   function onStatus({ status, error, reason }) {
@@ -233,6 +237,8 @@ export function createStore(deps = {}) {
     else if (event.macroList) set({ macros: event.macroList });
     else if (event.media) set({ media: event.media, mediaReceivedAtMs: clock.now() });
     else if (event.chatList) set({ chats: event.chatList });
+    else if (event.timerList) set({ timers: event.timerList, timersAt: perfNow() });
+    else if (event.alertList) set({ alerts: { ...event.alertList, alerts: shownAlerts(event.alertList.alerts) } });   // what says nothing is left out
     else if (event.hostConfig) acceptLayout(event.hostConfig);
   }
 
@@ -336,6 +342,7 @@ export function createStore(deps = {}) {
     }
     const identity = readIdentity(storage);
     if (!identity) return { ok: false, message: "This browser is not paired with a PC yet." };
+    set({ connectWord: null });
     connection.connectPaired(identity);
     return { ok: true, message: null };
   }
@@ -379,6 +386,7 @@ export function createStore(deps = {}) {
     watchCounts.delete(key);
     const cleared = { [key]: null, watchErrors: withoutKey(state().watchErrors, key) };
     if (key === "media") cleared.mediaReceivedAtMs = null;
+    if (key === "timers") cleared.timersAt = null;
     set(cleared);
     if (isReady()) connection.request({ unwatch: { stream: STREAM_NAMES[key] } });
   }
@@ -442,6 +450,11 @@ export function createStore(deps = {}) {
     return ask({ turnKeys: { macroId, steps: Math.min(20, Math.max(-20, number)) } });
   };
   const choose = (macroId, choice) => ask({ choose: { macroId, choice: Number(choice) } });
+  // The timer tile: the PC starts it for a length (1 second to 24 hours) and a name it cleans; stopping rests it.
+  const setTimer = (macroId, name, lengthMs) => ask({ setTimer: { macroId, name: String(name ?? ""), lengthMs: Math.round(Number(lengthMs)) } });
+  const stopTimer = (macroId) => ask({ stopTimer: { macroId } });
+  // Takes alerts that do not wait (no ids: every one that does not wait). A waiting alert is never taken by a tap.
+  const clearAlerts = (ids = []) => ask({ clearAlerts: { ids: [...ids] } });
 
   async function mediaControl(request) {
     const body = { ...request };
@@ -551,6 +564,9 @@ export function createStore(deps = {}) {
     setLevel,
     turnKeys,
     choose,
+    setTimer,
+    stopTimer,
+    clearAlerts,
     mediaControl,
     setVolume,
     setMute,

@@ -5,8 +5,11 @@
 #      glibc 2.31 and also runs on Debian 12.
 #   2. Start a Debian 12 container with its own screen (Xvfb and openbox) and its
 #      own private session bus (dbus-run-session), and run tray-fake-panel.py.
-#      It starts the app, lists the icon's menu, clicks "Open DrawerDeck" and
-#      "Quit", restarts the pretended tray and takes it away.
+#      It starts the app with no device (the pretended count is read from a file,
+#      OPEN_DECK_DEVICES_FAKE_FILE, a debug build only), reads the icon's menu the
+#      way KDE does, lets pretended devices come and go while the app runs, opens
+#      "Devices ..." and clicks "Disconnect", clicks "Open DrawerDeck" and "Quit",
+#      restarts the pretended tray and takes it away.
 #
 # The containers get no --privileged, no /run/user, no host session bus socket
 # and no host display. The repository is mounted read-only. Nothing here reads or

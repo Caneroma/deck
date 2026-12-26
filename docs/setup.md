@@ -200,14 +200,15 @@ available on this PC."
 - **On KDE** the window is brought to the front through KWin when you ask for it, or when a device or a failure brings
   it up, also with focus stealing prevention set higher than usual.
 - **The icon** is there as long as the app runs. A click on it, or **Open DrawerDeck** in its menu, opens the window in
-  the section it showed last. The menu's first line says how many devices are connected. **Quit** in the menu stops the
-  host at once. A device that asks to connect while there is no window opens the window in Devices, and so does a
+  the section it showed last. The menu's first line says how many devices are connected, and each connected device
+  stands below it with **Disconnect**, which ends its connection until you open the page there again. **Quit** in the
+  menu stops the host at once. A device that asks to connect while there is no window opens the window in Devices, and so does a
   failure to start.
 - **The X without a tray** (plain GNOME, and Windows for now): with **Keep running** on, the window is minimised and the
   host keeps running. Turn it off and closing the window stops the host and releases TCP 47653.
 - **Starting DrawerDeck again** (Linux) with the same data directory opens the window of the running one and ends.
   A start with another `--data-dir` is a separate app with its own icon.
-- **Quit** in the sidebar stops the host.
+- **Quit** in the sidebar stops the host. It asks first when a device is connected or a timer runs, and names the timer.
 - **Start at login** is off by default. Turn it on in **Settings** and the window applies it
   immediately. On Linux it writes `~/.config/autostart/deck-host.desktop`, with an `Exec` line that
   points at the AppImage when `$APPIMAGE` is set. On Windows it writes a value named `Deck Host`
@@ -233,7 +234,8 @@ Ctrl+1 to Ctrl+4 open them in that order, and the section you were in is remembe
   row. Click a button to change it in the same column: each button has a name, a picture and a colour, and one of
   four actions: a program, a website, keys or a script. **Ask first** makes the phone ask before the button runs, and
   **Try it** runs it on this PC. Drag a button to another place, or onto another deck's tab to move it there. The
-  order is saved with the buttons in `macros.toml`, and the phones follow it live. A deck is stored by its buttons,
+  size of a button (one tile, two side by side, or two by two) is chosen in the column, and a deck looks the same on the PC,
+  a tablet and a phone: four tiles in a row. The order is saved with the buttons in `macros.toml`, and the phones follow it live. A deck is stored by its buttons,
   so a deck without any lasts only until DrawerDeck quits. See [Macros file](#macros-file) and
   [Keys in Your Decks](#keys-in-your-decks).
 - **Devices** shows the code to add a phone or tablet (and **Copy link**), lists the paired devices by name, and asks
@@ -261,6 +263,8 @@ The white frame shows where the keyboard is. None of these keys acts while you t
 | Home, End | The first and the last button |
 | N | New button |
 | Delete | Delete the button or the deck, with Undo |
+
+Every key of the window is in **Shortcuts**, the row above **Quit** (or **?** or **F1**), which also lists the gestures of the phone and the tablet. This table leaves out Ctrl+1 to Ctrl+4, Ctrl+Q, **?**, **F1**, Tab and Shift+Tab, Space, and the keys of wheels, sliders, one of a few and of making a button, which only **Shortcuts** lists.
 
 Above **Quit**, the sidebar shows the version and **Check for updates**, which does what **Check now** in Settings
 does and shows the same state.
@@ -380,7 +384,11 @@ decides:
 | | Windows 10, 11 | Linux |
 |---|---|---|
 | Programs, websites, folders, shortcuts, holding keys, scripts | Yes | Yes |
-| Touchpad and keyboard | Yes | Yes, after you allow it once |
+| Touchpad, keyboard and numpad | Yes | Yes, after you allow it once |
+| Three fingers: all windows, the desktop, the desktop before or after | Yes | With KDE by its own shortcuts, elsewhere with the usual keys |
+| Timer that rings on the PC | Yes | With PipeWire, PulseAudio or ALSA tools (`pw-play`, `paplay` or `aplay`) |
+| Alerts of AI chats and script buttons | Yes | Yes |
+| Watts of the processor and the graphics card, the battery of a laptop | | Yes, where the PC reports them |
 | Music, volume of the PC, muting the mic and the sound | Yes | Yes |
 | Lock, sleep, restart, turn off | Yes | Yes |
 | Level of the mic, volume or mic of one program, "Speakers or headset", one certain mic or speaker | | With PipeWire or PulseAudio |
@@ -616,6 +624,9 @@ The rules below describe the file format. Every macro has a `kind`. The default 
 | `lock` | none | Locks this PC's session. Like `command`, it takes no other field. |
 | `level` | table `[macros.level]` | A wheel or a slider for a level of this PC, or a wheel that presses keys. |
 | `few` | table `[macros.few]` | Two to four sound outputs side by side. A tap makes one the default output. |
+| `timer` | none | A timer: one tile. Its name and time are set on a phone or tablet, and the PC rings. |
+| `music` | none | The music the PC plays, with its cover and buttons: four tiles wide, two high. |
+| `limits` | `limits`: `claude`, `opencode` or `antigravity` | The limits of one AI service and when they reset: two tiles wide. |
 | `sleep` | none | Puts this PC to sleep. Its button asks first when the editor sets `confirm`. Restart and turn off are not kinds: the file refuses them. |
 
 Fields that belong to another kind are an error. For example, `command` on a hotkey macro
@@ -623,7 +634,8 @@ or `keys` on a command macro stops the host from starting.
 
 A `hotkey` may have a `[macros.to]` table and a `mic` a `[macros.of]` table, each with `command` and optional `args`:
 the one program that the button is for. An older version of the app does not read a file with these tables, or with the
-kinds `level` and `few`.
+kinds `level`, `few`, `timer`, `music` and `limits`. The last three have a `label`, a `group` and a place, and no `icon`
+or `color`.
 
 Common fields for every kind:
 
@@ -713,16 +725,19 @@ Level macros (`kind = "level"`) have the table `[macros.level]`:
   on the PC stays.
 - `mic`, `program` and `light` work on Linux only for now. The brightness needs KDE or a built-in screen.
 
-Every macro may have the table `[macros.place]`, which says where the button stands in its deck, counted from 0:
+Every macro may have the table `[macros.place]`. It says where the button stands in its deck, counted from 0, and how
+many tiles it takes. A deck has 4 tiles in a row on the PC, on a tablet and on a phone:
 
 ```toml
 [macros.place]
-phone = [2, 0]    # third row, first of 3 columns
-tablet = [1, 3]   # second row, last of 4 columns
+at = [2, 0]     # third row, first of 4 tiles
+size = [2, 1]   # two wide, one high; a button can also be [1, 1] or [2, 2]
 ```
 
-Without it a deck fills itself in order. DrawerDeck writes it when a button is dragged. A place that is taken or does not
-fit moves to the next free one.
+Without it a deck fills itself in order. DrawerDeck writes it when a button is dragged or gets another size. A place that
+is taken or does not fit moves to the next free one. The places of version 0.2.0 (`phone = ...` and `tablet = ...`) are
+still read. Before DrawerDeck writes the new form for the first time, it keeps your file as `macros-before-tiles.toml` in
+the same folder: version 0.2.0 does not read the new form, so rename that copy to `macros.toml` if you go back.
 
 One of a few (`kind = "few"`) has the table `[macros.few]` with `outputs`, two to four of them:
 
@@ -858,12 +873,22 @@ and clock (`freq*_input`) readings are included with readable labels/groups, for
 (Fans), and Wi-Fi/motherboard/other readings. Unreadable, negative, non-finite, or
 implausible values are skipped, and output is capped at 64 sensors.
 
-When `nvidia-smi` is installed locally, the host also runs it once per sample with a short
+When `nvidia-smi` is installed locally, the host also runs it, at most every 2 seconds and only while a device
+looks at the readings, with a short
 (~700 ms) timeout to read the first GPU's temperature, utilization, and memory
 (`GPU Core`, usage %, used/total bytes). Missing `nvidia-smi`, failures, timeouts, or
 `[N/A]` values silently omit the NVIDIA fields; no output is logged. AMD/Intel GPU hwmon
 chips (for example `amdgpu`) still contribute `GPU ...` sensors. On Linux without any
 readable sensors, the PC page honestly shows "No temperature or fan sensors reported."
+
+On a laptop whose NVIDIA card can sleep (`power/control` is `auto`), a sleeping card is never asked, because every
+question wakes it: the device shows 0% and "Asleep". An idle card is left alone for 45 seconds after ten readings without
+load, so that it can fall asleep.
+
+The PC page also shows watts and, on a laptop, the battery (Linux): the chip of an AMD processor with built-in graphics
+and AMD graphics cards from `/sys/class/hwmon`, NVIDIA cards from `nvidia-smi`, the battery from
+`/sys/class/power_supply`. The energy counter of other processors can be read by the administrator only, so their watts
+are left out.
 
 **Windows (optional LibreHardwareMonitor):** temperature, fan, power, load, voltage, and
 clock sensors come from a **user-run** LibreHardwareMonitor (LHM) web server:
@@ -1014,7 +1039,7 @@ DrawerDeck to the home screen from the Share menu. **Full screen** is shown wher
   the site data forgets the pairing. **Disconnect** in Settings forgets it too, and then asks you to scan the code on
   the PC again. The PC still lists the device until it is removed there.
 - Keyboard and touchpad input use the browser's own events, so some keys and gestures may behave differently from the
-  phone's own keyboard. On the Touchpad, one finger moves the pointer and two fingers scroll.
+  phone's own keyboard. Settings, **Gestures**, shows what one, two and three fingers do.
 - Only the pages the PC allows in its Pages section show. The Deck is always there.
 
 ## 6. Phone and tablet pages
@@ -1023,29 +1048,64 @@ DrawerDeck to the home screen from the Share menu. **Full screen** is shown wher
 
 The phone has four tabs. Which of the three tabs after the Deck show depends on the PC's Pages section.
 
-- **Deck.** Four readings (Processor, Graphics, Memory and Claude's limit) and your decks of buttons. The buttons
-  show Sent, Running, Done or Failed after a press. A button that asks first shows "Run <name>?" before it runs.
+The time stands at the top of every page.
+
+- **Deck.** Your decks of buttons; swipe sideways for the next one. The buttons show Sent, Running, Done or Failed after a
+  press. A button that asks first shows "Run <name>?" before it runs. Above the decks a phone has a row that you swipe
+  sideways: alerts, Processor, Graphics, Memory, your AI limits, the battery of a laptop, AI chats and a running timer.
+  **Edit** at its end chooses what stands there and in which order. A tablet has the same at the right, in sections that
+  can be switched off and moved, with **Edit** below them.
 - **Music.** What is playing, with play, pause, previous, next, seek, shuffle, repeat and mute, and the volume wheel.
   The wheel changes the PC's volume when you drag it or press the arrow keys.
-- **Touchpad.** Pointer movement, tap to click, two fingers to scroll, and **Drag**, which holds the left button until
-  you press Drag again or leave the page. A phone shows the Touchpad and the Keyboard as two segments; a tablet shows
-  both at once.
+- **Touchpad.** Pointer movement, tap to click, two fingers to scroll, a two-finger tap for a right click, and **Drag**,
+  which holds the left button until you press Drag again or leave the page. Three fingers: up shows all windows, down the
+  desktop, left and right change the desktop, and a tap is a middle click. A phone shows Touchpad, Keyboard and Numpad as
+  three segments; a tablet has the touchpad at the left and the other two at the right.
 - **Keyboard** (in the Touchpad tab). A field for text, a Send button, the special keys and the shortcuts.
-- **PC.** The readings (Processor, Graphics, Memory and Disk), the AI limits with their reset times, and the power
-  keys. Lock does not ask first; Sleep, Restart and Turn off do. The power keys show only while the PC's Power
-  buttons switch is on.
+- **Numpad** (in the Touchpad tab). The keys of a number pad, large; a key held down repeats, and the button beside the
+  segments gives it the whole screen. A number is always a number: with Num Lock on the PC gets the numpad's own keys,
+  with Num Lock off the numbers above the letters. DrawerDeck never switches Num Lock.
+- **PC.** The readings (Processor, Graphics, Memory and Disk; on Linux also watts, and on a laptop the battery), your AI
+  chats, the AI limits with their reset times and whether they last until then, and the power keys. Lock does not ask
+  first; Sleep, Restart and Turn off do. The power keys show only while the PC's Power buttons switch is on.
+
+#### Timer
+
+Make one with **New button**, "Control this PC", **Timer**, or type "timer". A tap on the tile opens its list: a name, a
+time from 1 minute to 24 hours, and **Start**. Every device shows the same countdown, because the PC counts. When the time
+is up the PC rings for at most 30 seconds and shows a message, and the tile flashes with **Tap to stop**; the same stands
+first in the row at the top of every deck. A tap on any device ends it. Quitting DrawerDeck ends its timers, and asks
+first. With no sound tool on Linux the message and the tile still say that the time is up.
+
+#### Alerts
+
+An alert is one line: an AI chat waits for your answer, is done or has failed, or a script button has failed. What waits
+for you is amber and stands first. A tap opens the AI chats on the PC page, or clears the alert when it only tells you
+something; **Clear** in the list of all alerts clears those too. A device gets only what it may see anyway, and never what
+a chat or a script says. The PC keeps at most 30, for a day at the longest, and none after it quits.
+
+#### Keep awake and the calm clock
+
+**Keep awake** in the phone's Settings keeps the screen on while the page is open and the PC is connected. After 5 minutes
+without a touch the page turns black with a dim clock, the song that plays, a running timer and a word when a chat waits.
+From 22:00 to 7:00 it shows only the time, very dark. The first touch only wakes the page. **Calm clock** switches it off.
+On an iPhone it takes one touch after the page was opened, because iOS asks for one.
 
 The **Settings** sheet opens over the tabs, from the gear in the header. It has these rows:
 
 - **Full screen**, where the browser allows it.
 - **Home screen**, with **Add**, on iPhone and iPad and where the browser allows it.
+- **Keep awake** and **Calm clock**, see above.
 - **Pointer speed**, for the touchpad.
+- **Three fingers**, what each of their gestures does on this device.
+- **Gestures**, a list of everything your fingers can do.
+- **Right side** on a tablet, the sections beside the deck.
 - **PC**, the name of the paired PC.
 - **Disconnect**, which asks "Disconnect from <PC>?" first.
 
 A PC that does not answer is shown by the box over the tabs, not by a page of its own.
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 - **Desktop window says "Couldn't start DrawerDeck":** the card shows the exact error. For
   `Couldn't listen on 0.0.0.0:47653: Address already in use`, another host/process owns TCP
@@ -1118,7 +1178,7 @@ A PC that does not answer is shown by the box over the tabs, not by a page of it
   values; live mode reads real sensors. On **Linux**, confirm `/sys/class/hwmon/hwmon*`
   exists and is readable (no root is required; the host reads `name`, `temp*_input`/
   `*_label`, `fan*_input`/`*_label`, and optional power/voltage/clock files). For NVIDIA GPU
-  temp/util/memory, confirm `nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits`
+  temp/util/memory, confirm `nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits`
   works in the same environment as the host; if it is missing/fails/times out, NVIDIA fields
   are simply omitted while AMD/Intel hwmon sensors and the rest of the snapshot still work.
   On **Windows**, confirm LibreHardwareMonitor is running with the Remote Web Server

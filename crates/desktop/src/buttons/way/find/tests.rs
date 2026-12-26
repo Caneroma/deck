@@ -593,3 +593,45 @@ fn the_levels_are_found_by_their_words_where_this_pc_offers_them() {
         !titles_of("brighter", Reach::default()).contains(&"Brightness of the screen".to_string())
     );
 }
+
+/// The Music tile is found by its words, and "Music on your deck" makes it.
+#[test]
+fn the_music_tile_is_found_by_typing_music_song_cover_or_player() {
+    for query in ["music", "song", "cover", "player"] {
+        let found = everything(query, &[]);
+        assert!(
+            titles(&found).contains(&"Music on your deck"),
+            "{query}: {:?}",
+            titles(&found)
+        );
+        let music = found
+            .iter()
+            .find(|one| one.title == "Music on your deck")
+            .expect("found");
+        assert_eq!(form_of(music).kind, MacroKind::Music);
+    }
+}
+
+/// AI limits is found by its words, and leads to "Which one?" for the provider.
+#[test]
+fn ai_limits_is_found_by_typing_limit_usage_claude_or_tokens() {
+    for query in ["limit", "usage", "claude", "tokens"] {
+        let found = everything(query, &[]);
+        let limits = found
+            .iter()
+            .find(|one| one.title == "AI limits")
+            .unwrap_or_else(|| panic!("{query}: {:?}", titles(&found)));
+        assert_eq!(page_of(limits), &Page::Limits, "{query}");
+    }
+}
+
+/// The AI limits line names no provider: it leads to three.
+#[test]
+fn the_ai_limits_line_names_no_provider() {
+    let found = everything("limit", &[]);
+    let limits = found
+        .iter()
+        .find(|one| one.title == "AI limits")
+        .expect("found");
+    assert_eq!(limits.line, "How much of your limit is used");
+}

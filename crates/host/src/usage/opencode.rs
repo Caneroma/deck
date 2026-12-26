@@ -35,6 +35,9 @@ enum KeySource {
     Fixed(String),
 }
 
+/// The id this provider gives itself: the AI limits button names it.
+pub const PROVIDER_ID: &str = "opencode";
+
 impl KeySource {
     fn missing_message(&self) -> String {
         match self {
@@ -241,7 +244,7 @@ impl OpenCodeAdapter {
 #[async_trait]
 impl UsageAdapter for OpenCodeAdapter {
     fn provider_id(&self) -> &'static str {
-        "opencode"
+        PROVIDER_ID
     }
 
     fn display_name(&self) -> &'static str {

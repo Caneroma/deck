@@ -639,7 +639,8 @@ pub struct DeckKey<'a> {
     pub held: bool,
 }
 
-/// A deck key on the PC is 90 high, side included (the rows of its grid).
+/// A deck key on the PC is 90 high, side included, where no height is given. The deck gives
+/// each key its tile's height.
 pub const DECK_HEIGHT: f32 = 90.0;
 /// A lifted deck key is this many times its size.
 const DECK_LIFT: f32 = 1.04;
@@ -647,8 +648,12 @@ const DECK_LIFT: f32 = 1.04;
 const DECK_PADDING: [f32; 4] = [9.0, 12.0, 7.0, 12.0];
 const DECK_PICTURE: f32 = 26.0;
 const DECK_NAME: f32 = 15.5;
+/// The width of a deck key at which it has its full look; a narrower one (a small
+/// window) takes the steps of the phone's tiles (design section 5, "Tiles").
+const DECK_FULL_WIDTH: f32 = 128.0;
+/// The smallest a name's letters get.
+const NAME_LEAST: f32 = 12.0;
 /// A name with a word too long for its key.
-const SMALL_NAME: f32 = 14.0;
 const SMALL_NAME_SIDE: f32 = 6.0;
 const DECK_WORDS: f32 = 13.0;
 /// The second line is 1.3 times its size, with 2px above it when open.
@@ -718,9 +723,47 @@ pub fn deck_key_with(ui: &mut Ui, d: &DeckKey, options: DeckOptions) -> Hit {
     })
 }
 
+/// The parts of a deck key on a key `width` wide: its padding (top, right, bottom,
+/// left), its picture, its name's letters and how many lines the name may take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Steps {
+    pad: [f32; 4],
+    picture: f32,
+    name: f32,
+    lines: usize,
+}
+
+fn steps(width: f32) -> Steps {
+    if width >= DECK_FULL_WIDTH {
+        return Steps {
+            pad: DECK_PADDING,
+            picture: DECK_PICTURE,
+            name: DECK_NAME,
+            lines: 2,
+        };
+    }
+    let (pad, picture, name, lines) = if width >= 84.0 {
+        (9.0, 22.0, if width >= 90.0 { 13.0 } else { 12.5 }, 2)
+    } else if width >= 76.0 {
+        (7.0, 20.0, 12.5, 2)
+    } else if width >= 66.0 {
+        (6.0, 18.0, NAME_LEAST, 2)
+    } else {
+        (6.0, 16.0, NAME_LEAST, 1)
+    };
+    Steps {
+        pad: [pad; 4],
+        picture,
+        name,
+        lines,
+    }
+}
+
 fn paint_deck_face(painter: &Painter, face: &Face, d: &DeckKey, open: f32, bar: f32) {
     let cap = face.rect;
-    let [top, _, bottom, left] = DECK_PADDING;
+    let parts = steps(cap.width());
+    let [top, _, bottom, left] = parts.pad;
+    let picture_size = parts.picture;
     // A failed key keeps its ink words on its white face.
     let text = if d.failed && !face.flat {
         INK
@@ -739,17 +782,18 @@ fn paint_deck_face(painter: &Painter, face: &Face, d: &DeckKey, open: f32, bar: 
     picture(
         painter,
         pos2(
-            cap.left() + left + DECK_PICTURE / 2.0,
-            cap.top() + top + DECK_PICTURE / 2.0,
+            cap.left() + left + picture_size / 2.0,
+            cap.top() + top + picture_size / 2.0,
         ),
         d.picture,
-        DECK_PICTURE,
+        picture_size,
         picture_colour,
     );
     if let Some(lamp) = d.lamp {
         let width = if lamp.is_slot() { 34.0 } else { 15.0 };
+        let inset = lamp_inset(cap.width());
         let at = Rect::from_min_size(
-            pos2(cap.right() - 11.0 - width, cap.top() + 11.0),
+            pos2(cap.right() - inset - width, cap.top() + inset),
             vec2(width, 15.0),
         );
         paint_lamp(painter, at, lamp, bar);
@@ -761,13 +805,19 @@ fn paint_deck_face(painter: &Painter, face: &Face, d: &DeckKey, open: f32, bar: 
     // The name sits above the second line, which takes its height as it opens.
     let words_height = (DECK_WORDS_LINE + DECK_WORDS_GAP) * open;
     let (name_size, name_side) = name_fit(painter, d.name, cap.width());
-    let galley = painter.layout(
-        d.name.to_owned(),
-        fonts::medium(name_size),
-        text,
-        cap.width() - 2.0 * name_side,
-    );
     let name_bottom = cap.bottom() - bottom - words_height;
+    // Its room is between the picture and the second line; a name takes no more lines than that holds.
+    let room = name_bottom - (cap.top() + top + picture_size + NAME_GAP);
+    let lines = lines_for(room, parts.lines, name_size);
+    let galley = name_galley(
+        painter,
+        d.name,
+        name_size,
+        name_side,
+        cap.width(),
+        text,
+        lines,
+    );
     painter.galley(
         pos2(cap.left() + name_side, name_bottom - galley.size().y),
         galley,
@@ -815,17 +865,56 @@ fn paint_deck_face(painter: &Painter, face: &Face, d: &DeckKey, open: f32, bar: 
 }
 
 /// The size of a deck key's name and its room at each side, on a key `width`
-/// wide: smaller, with less room, when one of its words would otherwise break.
+/// wide: smaller, with less room, when one of its words would otherwise break, and
+/// never under `NAME_LEAST`.
 fn name_fit(painter: &Painter, name: &str, width: f32) -> (f32, f32) {
-    let side = DECK_PADDING[1];
+    let parts = steps(width);
+    let side = parts.pad[1];
     let fits = name
         .split_whitespace()
-        .all(|word| words_width(painter, word, fonts::medium(DECK_NAME)) <= width - 2.0 * side);
+        .all(|word| words_width(painter, word, fonts::medium(parts.name)) <= width - 2.0 * side);
     if fits {
-        (DECK_NAME, side)
+        (parts.name, side)
     } else {
-        (SMALL_NAME, SMALL_NAME_SIDE)
+        (NAME_LEAST.min(parts.name), SMALL_NAME_SIDE)
     }
+}
+
+/// The room between a lamp and the edges of its key: 9 points on a key under 100
+/// wide, else 11. The lamp keeps its size.
+fn lamp_inset(width: f32) -> f32 {
+    if width < 100.0 { 9.0 } else { 11.0 }
+}
+
+/// The room between a picture and the name under it.
+const NAME_GAP: f32 = 4.0;
+
+/// How many lines a name of `size` takes in `room` points of height: at most `most`,
+/// at least one.
+fn lines_for(room: f32, most: usize, size: f32) -> usize {
+    let line = size * 1.25;
+    ((room / line).floor().max(1.0) as usize).min(most)
+}
+
+/// The name in at most `lines` lines of whole words; what does not fit is cut with "…".
+fn name_galley(
+    painter: &Painter,
+    name: &str,
+    size: f32,
+    side: f32,
+    width: f32,
+    colour: Color32,
+    lines: usize,
+) -> std::sync::Arc<eframe::egui::Galley> {
+    let mut job = eframe::egui::text::LayoutJob::simple(
+        name.to_owned(),
+        fonts::medium(size),
+        colour,
+        width - 2.0 * side,
+    );
+    job.wrap.max_rows = lines.max(1);
+    job.wrap.overflow_character = Some('…');
+    painter.layout_job(job)
 }
 
 /// Where the amber bar of a running lamp is, from 0 to 16 points: it goes to and
@@ -1032,13 +1121,63 @@ mod tests {
             for (name, width) in [
                 ("Screenshot", 148.0),
                 ("Music player and more", 100.0),
-                ("Screenshot", 100.0),
+                ("Screenshot", 60.0),
             ] {
                 fits.push(name_fit(ui.painter(), name, width));
             }
         });
         output.textures_delta.clear();
-        assert_eq!(fits, [(15.5, 12.0), (15.5, 12.0), (14.0, 6.0)]);
+        // On a key 100 wide the phone's step gives 13 point letters; on one 60 wide, a
+        // word that does not fit gets the smallest letters and the least room.
+        assert_eq!(
+            fits,
+            [
+                (DECK_NAME, DECK_PADDING[1]),
+                (13.0, 9.0),
+                (NAME_LEAST, SMALL_NAME_SIDE),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_small_key_takes_the_steps_of_the_phone_tiles() {
+        assert_eq!(
+            steps(78.0),
+            Steps {
+                pad: [7.0; 4],
+                picture: 20.0,
+                name: 12.5,
+                lines: 2
+            }
+        );
+        assert_eq!(steps(70.0).picture, 18.0);
+        assert_eq!(
+            steps(60.0),
+            Steps {
+                pad: [6.0; 4],
+                picture: 16.0,
+                name: 12.0,
+                lines: 1
+            }
+        );
+        assert_eq!(steps(DECK_FULL_WIDTH).picture, DECK_PICTURE);
+    }
+
+    #[test]
+    fn a_lamp_stands_nine_from_the_edges_on_a_small_key() {
+        assert_eq!(lamp_inset(78.0), 9.0);
+        assert_eq!(lamp_inset(128.0), 11.0);
+    }
+
+    #[test]
+    fn a_name_takes_no_more_lines_than_its_room_holds() {
+        assert_eq!(lines_for(12.0, 2, 12.5), 1);
+        assert_eq!(lines_for(32.0, 2, 12.5), 2);
+        assert_eq!(
+            lines_for(200.0, 2, 12.5),
+            2,
+            "never more than the steps allow"
+        );
     }
 
     #[test]

@@ -91,18 +91,18 @@ fn is_program_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    meta.is_file() && has_run_bit(&meta)
+}
+
+#[cfg(unix)]
+fn has_run_bit(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn has_run_bit(_meta: &std::fs::Metadata) -> bool {
+    true
 }
 
 /// `line` for storing: when its program is not found as typed but its small-letter

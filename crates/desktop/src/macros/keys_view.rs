@@ -42,9 +42,34 @@ pub fn key_label_on(name: &str, windows: bool) -> String {
         "minus" => "-",
         "bracket_right" => "]",
         "slash" => "/",
-        other => return function_key(other).unwrap_or_else(|| capitalized(other)),
+        other => {
+            return numpad_key(other)
+                .or_else(|| function_key(other))
+                .unwrap_or_else(|| capitalized(other));
+        }
     };
     words.to_string()
+}
+
+/// The numpad's names as the keypad prints them: "Numpad 5", "Numpad /", "Numpad Enter".
+fn numpad_key(name: &str) -> Option<String> {
+    let words = match name {
+        "kp_dot" => ".".to_string(),
+        "kp_divide" => "/".to_string(),
+        "kp_multiply" => "*".to_string(),
+        "kp_minus" => "-".to_string(),
+        "kp_plus" => "+".to_string(),
+        "kp_enter" => "Enter".to_string(),
+        other => {
+            let [digit] = other.strip_prefix("kp")?.as_bytes() else {
+                return None;
+            };
+            digit
+                .is_ascii_digit()
+                .then(|| char::from(*digit).to_string())?
+        }
+    };
+    Some(format!("Numpad {words}"))
 }
 
 /// "f1" to "f12" as "F1" to "F12"; anything else is not a function key.
@@ -139,6 +164,15 @@ mod tests {
                 "{name} reads as {label:?}, in small letters"
             );
         }
+    }
+
+    #[test]
+    fn the_numpad_keys_read_as_on_the_keypad() {
+        assert_eq!(key_label_on("kp5", false), "Numpad 5");
+        assert_eq!(key_label_on("kp_dot", false), "Numpad .");
+        assert_eq!(key_label_on("kp_divide", false), "Numpad /");
+        assert_eq!(key_label_on("kp_enter", true), "Numpad Enter");
+        assert_eq!(key_label_on("kp10", false), "Kp10");
     }
 
     #[test]

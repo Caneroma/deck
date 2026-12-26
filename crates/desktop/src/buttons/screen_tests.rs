@@ -76,16 +76,21 @@ pub(super) struct Screen {
 impl Screen {
     /// Buttons as (id, deck); each button's name is its id.
     pub(super) fn with(buttons: &[(&str, &str)]) -> Self {
-        let dir = tempfile::tempdir().expect("temp dir");
         let mut text = String::new();
         for (id, group) in buttons {
             text.push_str(&format!(
                 "[[macros]]\nid = \"{id}\"\nlabel = \"{id}\"\ngroup = \"{group}\"\ncommand = \"prog\"\n\n"
             ));
         }
+        Self::with_text(&text)
+    }
+
+    /// The window over a file of buttons as it is written (`macros.toml`).
+    pub(super) fn with_text(text: &str) -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("macros.toml");
-        std::fs::write(&path, &text).expect("written");
-        let registry = MacroRegistry::from_toml(&text).expect("valid buttons");
+        std::fs::write(&path, text).expect("written");
+        let registry = MacroRegistry::from_toml(text).expect("valid buttons");
         let service = MacroService::new(registry, MacroSettings::default());
         let handles = MacroHandles {
             store: std::sync::Arc::new(MacroStore::new(path.clone(), service.clone())),
@@ -314,11 +319,18 @@ impl Screen {
         placed.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// Where the button `id` was put in the phone's grid.
+    /// Where the button `id` was put in the deck: its row and column.
     pub(super) fn place_of(&self, id: &str) -> Option<(u32, u32)> {
         let list = self.handles.store.list();
         let found = list.iter().find(|d| d.id == id).expect("stored");
-        found.place.phone.map(|at| (at.row, at.column))
+        found.place.at.map(|at| (at.row, at.column))
+    }
+
+    /// The size the file holds for the button `id`, when it is not its normal one.
+    pub(super) fn size_of(&self, id: &str) -> Option<(u32, u32)> {
+        let list = self.handles.store.list();
+        let found = list.iter().find(|d| d.id == id).expect("stored");
+        found.place.size.map(|size| (size.wide, size.high))
     }
 
     /// Each button's id and deck, in the file's order.

@@ -28,6 +28,22 @@ export function volumeRow({ player, away = () => false }) {
 }
 
 /**
+ * What the music bar and the Music tile both paint of the player's view: the title (or the words "Nothing playing"), the
+ * artist, the picture when `showCover` (a picture is asked for only while it can be seen), the three buttons (a button the
+ * PC cannot do lies flat) and whether the play button shows pause. Both pass their own parts; nothing else is painted here.
+ */
+export function paintNowPlaying(v, { ttl, artist, cover, showCover = true, prev, play, next }) {
+  setText(ttl, v.title);
+  setText(artist, v.artist);
+  if (showCover && cover) cover.set({ artworkId: v.artworkId, icon: v.icon });
+  for (const [b, can] of [[prev, v.can.previous], [play, v.can.play], [next, v.can.next]]) b.setAttribute('aria-disabled', String(!can));
+  drawIcon(play.querySelector('.ic'), v.playing ? 'pause' : 'play');
+  play.classList.toggle('lit', v.playing);
+  play.dataset.c = v.playing ? 'cyan' : 'slate';
+  play.setAttribute('aria-label', v.playing ? 'Pause' : 'Play');
+}
+
+/**
  * Where in the song it is: the slider, and the time gone and the time left, which each page places itself. update(view)
  * paints it from player.view(). While a finger holds it, it follows the finger, and the PC is told on lifting. The finger
  * holds a place in one song: when another one comes, the slider lets go and the PC is told nothing. `changed` asks the

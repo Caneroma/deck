@@ -10,6 +10,7 @@ import { requestErrorText, parsePairingInput } from "./messages.js";
 import { sampleMacros, sampleMedia, sampleState, sampleSystem, sampleUsage } from "./mock-data.js";
 import { initialState } from "./state-shape.js";
 import { createStateBox } from "./state-box.js";
+import { cleanName } from "../deck/timer-model.js";
 
 const PROVIDER_COOLDOWN_MS = 60000;
 const PAIR_MS = 900;   // how long the PC takes to answer a pairing in the mock
@@ -43,6 +44,15 @@ export function createMockStore(options = {}) {
   let pairOutcome = null;
   let pairTimer = null;
   let lastToken = null;
+  // a run of a preset that ends by itself, as a run of the PC does (endsInMs, then the state endsAs)
+  for (const run of state().macros?.runs ?? []) {
+    if (!run.endsInMs) continue;
+    setTimeout(() => {
+      if (!state().macros) return;
+      const runs = state().macros.runs.map((item) => (item.runId === run.runId ? { ...item, state: run.endsAs, finishedAtMs: now() } : item));
+      set({ macros: { ...state().macros, runs } });
+    }, run.endsInMs);
+  }
 
   function fillStream(key) {
     queueMicrotask(() => {
@@ -206,6 +216,45 @@ export function createMockStore(options = {}) {
     return answerLater({ ok: true, code: null });
   }
 
+  // The timers: the mock counts them the way the PC does, from the moment the list is set, and rings (is up) at the end.
+  const timerRuns = new Map();   // macro id -> the run that may end it
+  const timerEntries = () => state().timers?.timers ?? [];
+  const setTimerEntry = (id, patch) => {
+    const timers = timerEntries().map((item) => (item.macroId === id ? { ...item, ...patch } : item));
+    set({ timers: { timers }, timersAt: performance.now() });
+  };
+  async function setTimer(macroId, name, lengthMs) {
+    const macro = macroOf(macroId);
+    if (!macro || !state().macros) return { ok: false, code: "NOT_FOUND" };
+    if (macro.control !== "CONTROL_TIMER") return { ok: false, code: "INVALID" };
+    const length = Math.round(Number(lengthMs));
+    if (!Number.isFinite(length) || length < 1000 || length > 86_400_000) return { ok: false, code: "INVALID" };
+    const run = {};
+    timerRuns.set(macroId, run);
+    const entry = { macroId, name: cleanName(name), state: "TIMER_STATE_RUNNING", lengthMs: length, leftMs: length };
+    const others = timerEntries().filter((item) => item.macroId !== macroId);
+    set({ timers: { timers: [...others, entry] }, timersAt: performance.now() });
+    setTimeout(() => { if (timerRuns.get(macroId) === run) { timerRuns.delete(macroId); setTimerEntry(macroId, { state: "TIMER_STATE_UP", leftMs: 0 }); } }, length);
+    return answerLater({ ok: true, code: null });
+  }
+  async function stopTimer(macroId) {
+    const macro = macroOf(macroId);
+    if (!macro || !state().macros) return { ok: false, code: "NOT_FOUND" };
+    if (macro.control !== "CONTROL_TIMER") return { ok: false, code: "INVALID" };
+    timerRuns.delete(macroId);
+    const entry = timerEntries().find((item) => item.macroId === macroId);
+    if (entry) setTimerEntry(macroId, { state: "TIMER_STATE_RESTING", leftMs: 0 });
+    return answerLater({ ok: true, code: null });
+  }
+
+  // The alerts: a tap takes the ones that do not wait (no ids: all of them), as the PC does; a waiting one stays.
+  function clearAlerts(ids = []) {
+    if (!state().alerts) return answerLater({ ok: true, code: null });
+    const takes = (a) => !a.needsYou && (ids.length === 0 || ids.includes(a.id));
+    set({ alerts: { alerts: state().alerts.alerts.filter((a) => !takes(a)) } });
+    return answerLater({ ok: true, code: null });
+  }
+
   function startPairing(token) {
     lastToken = token;
     pairLog.push(token);
@@ -297,6 +346,9 @@ export function createMockStore(options = {}) {
     setLevel,
     turnKeys,
     choose,
+    setTimer,
+    stopTimer,
+    clearAlerts,
     systemPower,
     mediaControl,
     setVolume(percent) {

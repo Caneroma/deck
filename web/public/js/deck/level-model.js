@@ -27,15 +27,6 @@ export function isBlind(macro) {
   return levelKind(macro) === 'wheel' && macro.blind === true;
 }
 
-/**
- * How many places of a row a control takes: a wheel and a slider two next to each other, one of a few as many places as
- * it has parts. Never wider than the row, never narrower than one place.
- */
-export function spanOf(kind, { parts = 0, cols = 3 } = {}) {
-  const wanted = kind === 'one' ? parts : 2;
-  return Math.max(1, Math.min(wanted, cols));
-}
-
 const NOTHING = Object.freeze({ value: null, word: null, chosen: null, missing: Object.freeze([]) });
 
 /**

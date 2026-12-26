@@ -273,6 +273,7 @@ impl ButtonsView {
             end_try(handles, &mut way);
         }
         way.shown = self.way_outcome(&way, snap);
+        way.here = self.music_on_open_deck(snap);
         let mic = way
             .made
             .as_ref()
@@ -323,6 +324,18 @@ impl ButtonsView {
                     self.way = Some(way);
                 }
             },
+            Step::Show(id) => {
+                // "Music on your deck" when the deck has one: the way closes and that tile is chosen.
+                end_try(handles, &mut way);
+                self.close_way(ctx, &way);
+                let item = Item::Stored(id);
+                self.chosen = Some(item.clone());
+                self.load_edit(Some(item.clone()), snap);
+                self.reveal_to = Some(item);
+                self.reveal_from = self.chosen.clone();
+                self.keyboard.to_chosen = true;
+                ctx.request_repaint();
+            }
             Step::Watch => {
                 // The watch starts, and reads the PC from now on.
                 let looks = self.looks_for_show_once();
@@ -621,6 +634,15 @@ impl ButtonsView {
         self.changed(store, snap, choice);
         self.keyboard.to_chosen = true;
         ctx.request_repaint();
+    }
+
+    /// The id of the Music tile on the open deck, when it has one.
+    fn music_on_open_deck(&self, snap: &Snapshot) -> Option<String> {
+        let group = edit_model::group_of_page(self.open.as_deref()?);
+        snap.defs
+            .iter()
+            .find(|def| def.kind == MacroKind::Music && def.group == group)
+            .map(|def| def.id.clone())
     }
 
     /// "Add to my deck": the made button is stored at the end of the open deck and

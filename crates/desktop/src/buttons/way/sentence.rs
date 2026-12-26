@@ -8,6 +8,7 @@ use deck_host::macros::script::MAX_SCRIPT_BYTES;
 use deck_host::programs::Program;
 
 use super::few_pick;
+use super::results;
 use super::sheet::Find;
 use super::{OneOf, Page, Then};
 use crate::buttons::choices::{self, Choice, of_form};
@@ -113,6 +114,17 @@ pub fn sentence(
             .few
             .as_ref()
             .map(|few| few_pick::sentence(&few.outputs)),
+        Choice::Music => Some(vec![text("It shows what is playing, with its buttons.")]),
+        Choice::Limits => Some(vec![
+            text("It shows how much of your "),
+            Piece::Strong(
+                results::provider_name(form.limits.as_deref())
+                    .unwrap_or("AI")
+                    .into(),
+            ),
+            text(" limit is used."),
+        ]),
+        Choice::Timer => Some(vec![text("It sets a timer that rings on this PC.")]),
         Choice::Volume => match form.chord.first().map(String::as_str) {
             Some("volume_up") if form.chord.len() == 1 => Some(vec![
                 text("Each press makes it a little "),
@@ -219,6 +231,11 @@ pub fn unfinished(page: &Page) -> Vec<Piece> {
         // The last pages show the made button's own sentence, never this one.
         Page::Last | Page::Pictures => vec![text("When you press it, "), Piece::Gap],
         Page::Use(pick) => super::level::unchosen(pick),
+        Page::Limits => vec![
+            text("It shows how much of your "),
+            Piece::Gap,
+            text(" limit is used."),
+        ],
         Page::VolumeOf => vec![
             text("It changes the "),
             Piece::Strong("volume".into()),

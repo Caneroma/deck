@@ -39,6 +39,12 @@ pub enum Choice {
     /// A button that chooses one of a few outputs. Not picked yet either: only a
     /// button that is already one is shown as one.
     Few,
+    /// The Music tile. Not picked yet either: only a button that is already one is shown as one.
+    Music,
+    /// The AI limits tile. Not picked yet either: only a button that is already one is shown as one.
+    Limits,
+    /// The timer tile (1 by 1): it sets a timer that rings on this PC. Picked from "Control this PC".
+    Timer,
 }
 
 /// One choice.
@@ -151,8 +157,31 @@ pub const CHOICES: [Info; 15] = [
     },
 ];
 
+/// The looks of the two tiles that only show. Not in `CHOICES`: a person does not pick them yet.
+const MUSIC_INFO: Info = Info {
+    choice: Choice::Music,
+    button: "Music player",
+    picture: "music-notes",
+    colour: CYAN,
+};
+
+const LIMITS_INFO: Info = Info {
+    choice: Choice::Limits,
+    button: "AI limits",
+    picture: "gauge",
+    colour: VIOLET,
+};
+
 /// The look a button of one of a few starts with. It is not one of `CHOICES`: a person
 /// does not pick "one of a few" as a kind of button, they pick the outputs on its page.
+/// The look of the timer tile. Not in `CHOICES`: it is picked on "Control this PC", not in the first answers.
+const TIMER_INFO: Info = Info {
+    choice: Choice::Timer,
+    button: "Timer",
+    picture: "timer",
+    colour: VIOLET,
+};
+
 const FEW_INFO: Info = Info {
     choice: Choice::Few,
     button: "Sound goes to",
@@ -161,8 +190,12 @@ const FEW_INFO: Info = Info {
 };
 
 pub fn info(choice: Choice) -> &'static Info {
-    if choice == Choice::Few {
-        return &FEW_INFO;
+    match choice {
+        Choice::Few => return &FEW_INFO,
+        Choice::Music => return &MUSIC_INFO,
+        Choice::Limits => return &LIMITS_INFO,
+        Choice::Timer => return &TIMER_INFO,
+        _ => {}
     }
     CHOICES
         .iter()
@@ -192,6 +225,9 @@ pub fn of_form(form: &MacroForm) -> Choice {
         MacroKind::Script => Choice::Script,
         MacroKind::Level => Choice::Level,
         MacroKind::Few => Choice::Few,
+        MacroKind::Music => Choice::Music,
+        MacroKind::Limits => Choice::Limits,
+        MacroKind::Timer => Choice::Timer,
         MacroKind::Hotkey => of_chord(&form.chord),
         MacroKind::Command if form.switch.is_none() && folder_path(form).is_some() => {
             Choice::Folder
@@ -399,6 +435,9 @@ pub fn change(form: &mut MacroForm, from: &Filled, to: Choice) {
         Choice::Sleep => MacroKind::Sleep,
         Choice::Level => MacroKind::Level,
         Choice::Few => MacroKind::Few,
+        Choice::Music => MacroKind::Music,
+        Choice::Limits => MacroKind::Limits,
+        Choice::Timer => MacroKind::Timer,
         _ => MacroKind::Hotkey,
     };
     // Another thing to do: the device and the words went with the old one.

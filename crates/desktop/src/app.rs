@@ -12,10 +12,11 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use eframe::egui::{self, Key, ViewportCommand};
 
 use crate::buttons::ButtonsView;
 use crate::checks::ChecksCard;
@@ -33,6 +34,8 @@ use crate::quit;
 use crate::run::Shell;
 use crate::sections::{self, Section};
 use crate::settings_section::{SettingsAction, SettingsSection};
+use crate::shortcuts;
+use crate::shortcuts_sheet;
 use crate::sidebar::{self, SidebarView};
 use crate::switches::{self, Rights};
 use crate::theme;
@@ -78,6 +81,8 @@ pub struct DeckApp {
     pub(crate) starting_since: Instant,
     /// The panel that asks before Quit when devices are connected.
     pub(crate) quit_panel: quit::Panel,
+    /// The list of shortcuts and gestures, over the window while it is open.
+    pub(crate) shortcuts: shortcuts_sheet::Sheet,
     /// The section shown while the host runs. Starting and error screens ignore it.
     pub(crate) section: Section,
     /// The notices hidden with "Later" until the next start.
@@ -125,6 +130,7 @@ impl DeckApp {
             kept_running_due: false,
             starting_since: Instant::now(),
             quit_panel: quit::Panel::default(),
+            shortcuts: shortcuts_sheet::Sheet::default(),
             section,
             notices_later: Vec::new(),
             was_focused: true,
@@ -139,7 +145,6 @@ impl DeckApp {
         };
         app.buttons.restore_empty_decks(app.settings.empty_decks());
         app.buttons.restore_made(app.settings.buttons_made());
-        app.buttons.restore_grid(app.settings.deck_grid());
         app.restart_host();
         app
     }
@@ -151,7 +156,6 @@ impl DeckApp {
         }
         self.settings
             .remember_buttons_made(self.buttons.made_count());
-        self.settings.remember_deck_grid(self.buttons.grid());
     }
 
     /// Readies `ctx`, the context of a window that is opening.
@@ -225,6 +229,9 @@ impl DeckApp {
             Ok(host) => {
                 self.events_rx = Some(events_rx);
                 self.approvals_rx = Some(approvals_rx);
+                if let Some(messenger) = self.shell.messenger() {
+                    host.tell_through(Arc::new(messenger));
+                }
                 self.host = Some(host);
             }
             Err(message) => {
@@ -392,7 +399,7 @@ impl DeckApp {
     /// Shows `section` for now. A section that has something to keep (Your
     /// Decks) is left the same way as by a press on its entry. A request
     /// that brings the window to Devices uses this too, and is not remembered.
-    fn show_section(&mut self, section: Section) {
+    pub(crate) fn show_section(&mut self, section: Section) {
         if self.section == Section::Decks
             && section != Section::Decks
             && let Some(handles) = self.host.as_ref().and_then(HostRuntime::macros)
@@ -415,10 +422,21 @@ impl DeckApp {
     /// Quit from the menu or Ctrl+Q: at once with no device connected, otherwise the
     /// panel asks first (`quit.rs`).
     pub(crate) fn quit_pressed(&mut self, ctx: &egui::Context) {
-        match quit::step(self.connected_device_count()) {
+        let timers = self.running_timer_lines();
+        match quit::step(self.connected_device_count(), timers.len()) {
             quit::Step::Now => self.request_quit(ctx),
             quit::Step::Ask => self.quit_panel.ask(),
         }
+    }
+
+    /// The running timers, each named for the question at Quit.
+    fn running_timer_lines(&self) -> Vec<String> {
+        self.host.as_ref().map_or_else(Vec::new, |host| {
+            host.running_timers()
+                .iter()
+                .map(|(name, left)| quit::timer_line(name, *left))
+                .collect()
+        })
     }
 
     /// The host state the menu's count shows.
@@ -639,13 +657,36 @@ impl DeckApp {
         }
     }
 
+    /// The devices with a connection open now, as (id, name) with the name Devices shows. A device whose name is not
+    /// loaded yet is shown as "Device", so the menu counts the same devices as the side menu.
+    pub(crate) fn connected_devices(&self) -> Vec<(String, String)> {
+        #[cfg(debug_assertions)]
+        if let Some(count) = fake_connected_count() {
+            return (1..=count)
+                .map(|number| (format!("fake-{number}"), format!("Fake device {number}")))
+                .collect();
+        }
+        let Some(host) = &self.host else {
+            return Vec::new();
+        };
+        host.connected_device_ids()
+            .into_iter()
+            .map(|id| {
+                let name = self
+                    .devices
+                    .devices
+                    .iter()
+                    .find(|device| device.id == id)
+                    .map_or_else(|| "Device".to_string(), |device| device.shown.clone());
+                (id, name)
+            })
+            .collect()
+    }
+
     /// The devices with a connection open now, as the side menu counts them.
     pub(crate) fn connected_device_count(&self) -> usize {
         #[cfg(debug_assertions)]
-        if let Some(count) = std::env::var("OPEN_DECK_DEVICES_FAKE")
-            .ok()
-            .and_then(|value| value.trim().parse::<usize>().ok())
-        {
+        if let Some(count) = fake_connected_count() {
             return count;
         }
         self.host
@@ -698,13 +739,27 @@ impl DeckApp {
         if let Some(section) = sections::take_shortcut(&ctx) {
             self.select_section(section);
         }
-        let quit_shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
-        if ctx.input_mut(|input| input.consume_shortcut(&quit_shortcut)) {
+        if shortcuts::take_quit(&ctx) {
             self.quit_pressed(&ctx);
         }
+        let blocked = self.shortcuts_blocked(&ctx);
+        shortcuts_sheet::take_keys(&ctx, &mut self.shortcuts, blocked);
         self.ensure_qr();
         self.left_to_menu(&ctx);
         self.show_window(ui, &ctx);
+        shortcuts_sheet::show(&ctx, &mut self.shortcuts);
+    }
+
+    /// Whether ? and F1 wait: a field has the keyboard, keys are recorded, or a
+    /// question, a window, the large code, the Quit panel or a way is open.
+    fn shortcuts_blocked(&self, ctx: &egui::Context) -> bool {
+        ctx.text_edit_focused()
+            || self.buttons.blocked
+            || self.buttons.window.is_some()
+            || self.buttons.way.is_some()
+            || self.quit_panel.is_open()
+            || self.zoom.is_open()
+            || !self.pending.is_empty()
     }
 
     /// Left from the first column of a section goes back to the menu. Your Decks
@@ -753,11 +808,16 @@ impl DeckApp {
         if let Some(action) = outcome.update {
             self.update_action(ctx, action);
         }
+        if outcome.shortcuts {
+            self.shortcuts.open(ctx);
+        }
         if outcome.quit {
             self.quit_pressed(ctx);
         }
+        let quit_lines = quit::lines(self.connected_device_count(), &self.running_timer_lines());
         if let Some(anchor) = outcome.quit_rect
-            && quit::show(ctx, anchor, &mut self.quit_panel) == Some(quit::Choice::Quit)
+            && quit::show(ctx, anchor, &mut self.quit_panel, &quit_lines)
+                == Some(quit::Choice::Quit)
         {
             self.request_quit(ctx);
         }
@@ -837,6 +897,23 @@ fn front_request(
 }
 
 /// Whether something is typed or dragged in the window, so that the window stays where it is.
+/// Test-only, debug builds: `OPEN_DECK_DEVICES_FAKE` pretends this many devices are connected. With
+/// `OPEN_DECK_DEVICES_FAKE_FILE` the count is read from that file at every look, so a check can change it while the
+/// app runs (a missing or unreadable file counts none).
+#[cfg(debug_assertions)]
+fn fake_connected_count() -> Option<usize> {
+    if let Some(path) = std::env::var_os("OPEN_DECK_DEVICES_FAKE_FILE") {
+        let count = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        return Some(count);
+    }
+    std::env::var("OPEN_DECK_DEVICES_FAKE")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+}
+
 fn section_busy(ctx: &egui::Context) -> bool {
     ctx.egui_wants_keyboard_input() || ctx.dragged_id().is_some()
 }

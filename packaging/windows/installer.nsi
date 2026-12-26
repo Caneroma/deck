@@ -1,6 +1,6 @@
 ; Per-user installer for DrawerDeck (no administrator rights).
 ; Built by scripts/build-desktop.sh inside a Debian 12 container with the nsis package:
-;   makensis -DVERSION=0.2.0 -DSTAGE_EXE=/out/DrawerDeck.exe -DOUT_FILE=/out/DrawerDeck-Setup.exe \
+;   makensis -DVERSION=0.2.1 -DSTAGE_EXE=/out/DrawerDeck.exe -DOUT_FILE=/out/DrawerDeck-Setup.exe \
 ;            -DICON_FILE=/pkg/brand/open-deck.ico installer.nsi
 ; Silent install with defaults: DrawerDeck-Setup.exe /S
 ; The user's data directory (%LOCALAPPDATA%\deck) is never removed by the uninstaller.
@@ -8,7 +8,7 @@
 Unicode true
 
 !ifndef VERSION
-  !define VERSION "0.2.0"
+  !define VERSION "0.2.1"
 !endif
 !ifndef STAGE_EXE
   !error "STAGE_EXE must name the built DrawerDeck.exe"

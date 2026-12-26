@@ -14,13 +14,14 @@ Repository layout:
   module re-exported at crate root).
 - `crates/host`: `deck-host` binary and library. Modules: `identity`, `qr`, `devices`, `pairing`,
   `usage`, `system`, `media`, `macros`, `input`, `server`, `router`, `config`, `health`,
-  `discovery`, `watchers`, `main`. Tests live under `crates/host/tests/`, with fixtures under
+  `discovery`, `watchers`, `power`, `levels`, `chats`, `alerts`, `timers`, `programs`, `pictures`, `tray`, `web`, `update`,
+  `main`. Tests live under `crates/host/tests/`, with fixtures under
   `crates/host/tests/fixtures/`. The page layout is in `layout.rs` (`LayoutStore`, `layout.toml`), and
   the macro store, script runs and the TOML writer are in `macros/store.rs`, `macros/script.rs` and
   `macros/writer.rs`.
 - `crates/desktop`: `deck-desktop` binary, the DrawerDeck window (`main.rs`, `host.rs`, `app.rs`, `sections.rs`,
-  `buttons/` for the Buttons and Pages sections and the button editor, `pages/`, `devices/`, `extras.rs`,
-  `settings.rs`, `settings_section.rs`, `power_switch.rs`, `notices.rs`, `look/` for the widgets, `theme.rs`,
+  `buttons/` for the decks, the way of making a button and the column that changes one, `devices/`, `extras.rs` for Pages,
+  `settings.rs`, `settings_section.rs`, `switches.rs`, `shortcuts.rs`, `shortcuts_sheet.rs`, `notices.rs`, `look/` for the widgets, `theme.rs`,
   `palettes.rs`, `autostart.rs`, and `macros/` for the button model and pictures). It is an eframe/egui 0.38.1 GUI host that runs the `deck-host` library
   in-process. `build.rs` compiles the Windows resources (`packaging/windows/deck-host.rc`) when the
   target is Windows. Pure unit tests live in the same files (no window needed).
@@ -289,6 +290,9 @@ Layout under `web/public/js/core/`:
 - `mock-store.js` and `mock-data.js`: the same actions fed by sample data, for UI tests and screenshots.
 - `state-shape.js`: the initial state and stream names shared by both stores.
 
+Beside it: `deck/` (the decks, the tiles, the row at the top, the tablet's right side, timers and alerts), `music/`,
+`touch/`, `pages/`, `pc/`, `settings/`, `ui/` (the frame, the clock, the calm clock), `look/` and `join/` (the connect page).
+
 Tests live in `web/test/core/`. Fixtures are in `web/test/fixtures/`. `fakes.js` and `helpers.js` are
 test helpers and are not test files.
 
@@ -416,10 +420,10 @@ See [smoke-test.md](smoke-test.md).
   the error card shows with Retry and Quit. `GuiApprover` implements `PairingApprover`: it sends a
   sanitised device name and address to the GUI and blocks until Approve, Deny or the request's
   two-minute deadline. Only an explicit click approves, and a dropped channel denies.
-- **Desktop layout:** the window starts at 1120 by 700 and its minimum is 880 by 560. From 860 logical
-  pixels it shows two independently scrolling columns (control and status on the left, pairing on the
-  right) with a footer across both. Below 860 it shows one centred column. `layout.rs` holds the pure
-  rules. `left_column.rs` and `right_column.rs` hold the column bodies.
+- **Desktop layout:** a side menu with four sections (`sections.rs`): Your Decks (`buttons/`), Devices (`devices/`), Pages
+  (`extras.rs`) and Settings (`settings_section.rs`). The window starts at 1200 by 760 and is never smaller than 1000 by 640.
+  `shortcuts.rs` is the one table of keys and gestures; the sheet in the window (`shortcuts_sheet.rs`) and the phone's list
+  (`web/public/js/settings/gestures-list.js`) show it, and a web test keeps both the same.
 - **Desktop fonts and look:** `look/fonts.rs` registers the Funnel Sans, Funnel Display, Martian Mono and Rubik faces
   (static instances from `scripts/gen-static-fonts.py`) and the picture font `packaging/fonts/drawerdeck-icons.ttf`,
   built by `scripts/gen-icon-font.py`. The picture library is `packaging/icons/phosphor-2.1.1.json` (Phosphor Icons
@@ -476,8 +480,9 @@ See [smoke-test.md](smoke-test.md).
 - **System:** `sysinfo` native source, optional LibreHardwareMonitor recursive JSON parser (`{Text, Value,
   Children}`) on all platforms, native Linux `/sys/class/hwmon` temperatures, fans, power, voltage and clock
   readings, and best-effort first-NVIDIA-GPU temperature, utilisation and memory from local `nvidia-smi`
-  (700 ms timeout, missing or failing output silently omitted). 1 Hz default. Sensor failures never fail
-  the base snapshot. `--dev` uses simulated values.
+  (700 ms timeout, missing or failing output silently omitted). A sleeping card is not woken (`system/nvidia.rs`), and the
+  watts and the battery come from `system/power_use.rs` on Linux. 1 Hz, and only while a device watches. Sensor failures
+  never fail the base snapshot. `--dev` uses simulated values.
 - **Phone system page:** `web/public/js/pages/system-model.js` groups sensors by hardware (`classifySensor`),
   builds the primary cards (CPU, GPU, Memory, Disk space, Network) and one collapsed Other sensors card,
   and the temperature colour rule (below 70 C normal, 70 to 85 C warm, 85 C and above hot). Every sensor
@@ -486,15 +491,23 @@ See [smoke-test.md](smoke-test.md).
   `MacroService` runs direct argv processes without a shell, limits concurrency (4), rejects same-macro
   overlap, enforces confirm, truncates combined stdout and stderr to the last 8 KiB, kills process trees
   on timeout (Unix process group SIGKILL; Windows `taskkill /T /F`), and keeps 20 recent runs ordered
-  newest first. Three kinds exist: `command` (argv), `hotkey` (presses a chord through the input
-  controller, under `MACROS_RUN`) and `url` (starts `xdg-open`, `open` or `rundll32` with one `http` or
-  `https` link). Fields that belong to another kind are rejected at load time.
+  newest first. The kinds are in `macros/registry.rs` (`MacroKind`): what runs (`command`, `hotkey`, `url`,
+  `script`), what sets the PC (`mic`, `sound`, `lock`, `sleep`, `level`, `few`) and the tiles that are never run (`timer`,
+  `music`, `limits`). Fields that belong to another kind are rejected at load time. `macros/tiles.rs` places the tiles of a
+  deck, four in a row, for the window and the devices alike.
+- **Timers:** `timers.rs` counts on the PC with a clock that goes on while the PC sleeps (`timers/clock.rs`), and publishes
+  through `STREAM_TIMERS`. `timers/ring.rs` plays `packaging/sounds/timer.wav` (`pw-play`, `paplay` or `aplay`; `PlaySoundW`
+  on Windows), at most ten times three seconds apart, and shows the system's message. Tests use a pretended sound.
+- **Alerts:** `alerts/book.rs` is the list with its rules (at most 30, a day at the longest, what waits first);
+  `alerts/chat_source.rs` and `alerts/button_source.rs` fill it. `STREAM_ALERTS` sends a device only what its scopes allow.
+  `connections/` holds more sources that are switched off: the window has no page for them yet.
 - **Input:** validated `InputEvent` messages; the `InputSink` abstraction with `MockInputSink` (dev and
   tests), `UnsupportedInputSink` (fallback and other platforms), `WindowsInputSink` (`SendInput` for
   pointer buttons, move, scroll, key chords, media keys and UTF-16 text), and `LinuxUinputSink` (`/dev/uinput`
   virtual relative mouse and keyboard: pointer buttons, move and scroll, key chords, media keys, and
-  US-layout printable ASCII, newline and tab text through a background worker). Input is fire-and-forget
-  and unlogged. The `evdev` crate is a target-Linux dependency only.
+  US-layout printable ASCII, newline and tab text through a background worker). `input/desktop.rs` holds the actions of three
+  fingers (KDE's own shortcuts through `input/kde.rs`, elsewhere the usual keys), and `input/numlock.rs` reads whether Num
+  Lock is on, never sets it. Input is fire-and-forget and unlogged. The `evdev` crate is a target-Linux dependency only.
 ## In-app updates
 
 The update code is split between the host and the window:

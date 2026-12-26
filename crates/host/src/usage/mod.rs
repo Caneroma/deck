@@ -197,6 +197,14 @@ impl UsageConfig {
     }
 }
 
+/// The providers whose AI limits are read, by the id each one gives itself
+/// (`UsageAdapter::provider_id`). A button of the AI limits tile names one of them.
+pub const PROVIDER_IDS: [&str; 3] = [
+    claude::PROVIDER_ID,
+    opencode::PROVIDER_ID,
+    antigravity::PROVIDER_ID,
+];
+
 #[async_trait]
 pub trait UsageAdapter: Send + Sync {
     fn provider_id(&self) -> &'static str;

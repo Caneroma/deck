@@ -214,7 +214,7 @@ state messages.
   you trust.
 - **Linux native sensors are local and read-only:** on Linux the host reads world-readable
   `/sys/class/hwmon` sysfs files without root and, when installed, runs the local
-  `nvidia-smi` CLI once per sample with a ~700 ms timeout. No secrets are read; `nvidia-smi`
+  `nvidia-smi` CLI at most every 2 seconds, only while a device watches the readings, with a ~700 ms timeout. No secrets are read; `nvidia-smi`
   stdout is parsed for the first GPU's temp/utilization/memory and raw output is never
   logged. Missing binary, non-zero exit, timeout, invalid UTF-8, or malformed CSV silently
   omits the NVIDIA fields. LHM and Linux sensors are supplementary; base metrics still work
@@ -516,6 +516,16 @@ With the switch "AI chats" on, a device sees of each chat of Claude Code, OpenCo
 (at most 80 characters, without control characters and marks that turn text around), its state, and since when. It never
 gets what is written in a chat, a question, a folder or an id of the program, and it cannot answer, stop or start a chat.
 Titles can be private, so the switch is off at first; it holds for all paired devices.
+
+### Alerts
+
+An alert of a chat goes only to a device with the chats right, and an alert of a button only to a device with the buttons
+right (`MACROS_READ`). The PC reads the chats for alerts only while such a device watches them. An alert holds the
+program's name, a word for what happened, and the chat's title or the button's name, which the device could see already.
+Never a run's output, a command, a path or an error text, and no alert text is logged.
+
+Alerts from other places, such as GitHub or a script of your own, are prepared in the code but switched off: this version
+has no page to switch them on, and it asks GitHub for nothing but updates.
 
 The host asks for a fixed list of columns and fields and keeps nothing on disk. It does not open the files under
 `~/.claude` or OpenCode's `service.json`, which holds a password, and it never starts OpenCode's service. Titles are not

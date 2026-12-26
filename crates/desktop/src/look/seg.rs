@@ -17,7 +17,7 @@ pub const SMALL_HEIGHT: f32 = 48.0;
 const PAD: f32 = 4.0;
 const NAME_SIZE: f32 = 14.0;
 /// Each name has at least 4px on both sides of its words.
-const NAME_BESIDE: f32 = 4.0;
+pub const NAME_BESIDE: f32 = 4.0;
 /// In a row that scrolls each name has 14px on both sides.
 const NAME_PADDING: f32 = 14.0;
 const NAME_MIN: f32 = 72.0;
@@ -127,6 +127,8 @@ pub struct Seg<'a> {
     pub chosen: usize,
     pub enabled: bool,
     pub width: f32,
+    /// The room at each side of a name's words, at least.
+    pub beside: f32,
 }
 
 /// Shows the row and returns the name that was chosen this frame, if another was.
@@ -149,7 +151,7 @@ pub fn seg_small(ui: &mut Ui, s: &Seg) -> Option<usize> {
                 .x
         })
         .collect();
-    let even = shares(&words, inner.width(), NAME_BESIDE);
+    let even = shares(&words, inner.width(), s.beside);
     let crowded = even.is_none();
     let widths = even.unwrap_or_else(|| words.iter().map(|w| name_width(*w)).collect());
     let mut lefts = Vec::with_capacity(widths.len());
@@ -442,6 +444,7 @@ mod tests {
                                 chosen,
                                 enabled: true,
                                 width: 400.0,
+                                beside: NAME_BESIDE,
                             },
                         );
                     });
@@ -521,5 +524,13 @@ mod tests {
     fn a_choice_past_the_end_marks_the_last_name() {
         let mut row = Row::new();
         assert_eq!(row.frame(vec![], 5, &["Everyday", "Stream"]), None);
+    }
+
+    /// The provider row keeps ten points at each side of a name that needs more room.
+    #[test]
+    fn a_name_that_needs_more_keeps_ten_points_at_each_side() {
+        let widths = shares(&[30.0, 100.0, 60.0], 280.0, 10.0).expect("they fit");
+        assert!(widths[1] >= 100.0 + 20.0, "{widths:?}");
+        assert!(widths.iter().sum::<f32>() <= 280.0 + 0.01);
     }
 }

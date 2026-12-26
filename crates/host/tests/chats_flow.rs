@@ -303,6 +303,12 @@ async fn a_phone_that_has_stopped_reading_does_not_hold_up_the_end_of_its_connec
         power: Arc::new(RefusingPowerBackend),
         levels: LevelService::new(tools, Arc::new(harness.macros.clone())),
         chats: ChatService::pretend(),
+        timers: deck_host::timers::TimerService::quiet(harness.macros.clone()),
+        alerts: deck_host::alerts::service::AlertService::start(
+            harness.macros.clone(),
+            ChatService::pretend(),
+            deck_host::connections::store::ConnectionsStore::load(None),
+        ),
     };
     // Room for the answer to the watch and no more, and nobody takes it out.
     let (queue, unread) = mpsc::channel(1);

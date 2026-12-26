@@ -18,10 +18,14 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{WebSocketStream, accept_async_with_config};
 
+use crate::alerts::service::AlertService;
 use crate::chats::ChatService;
+use crate::connections::store::ConnectionsStore;
 use crate::devices::{DeviceStore, DeviceSummary};
 use crate::error::HostError;
 pub use crate::error::ServerError;
@@ -38,6 +42,7 @@ use crate::pairing::{
 use crate::power::PowerBackend;
 use crate::router::{Router, RouterServices};
 use crate::system::SystemService;
+use crate::timers::TimerService;
 use crate::usage::UsageService;
 use crate::web::{self, PrefixedStream, Route, WebConfig};
 
@@ -59,6 +64,9 @@ const WRITE_LIMIT: Duration = Duration::from_secs(10);
 const BYTES_PER_EXTRA_SECOND: u64 = 32 * 1024;
 /// How long a request that is under way may still send to a device that was removed.
 const REMOVAL_GRACE: Duration = Duration::from_secs(1);
+/// The WebSocket close code of a connection that the PC ended with Disconnect. The device
+/// stays paired and its page does not connect again by itself (`docs/protocol.md`).
+pub const CLOSE_DISCONNECTED_ON_PC: u16 = 4001;
 
 /// Services and persistent state the server needs. `Server::new` takes
 /// ownership and shares what connection tasks need.
@@ -78,6 +86,10 @@ pub struct ServerDeps {
     pub levels: Arc<dyn LevelTools>,
     /// The AI chats: this PC's programs, or the pretended ones of a dev host and of tests.
     pub chats: ChatService,
+    /// The timers of the timer tiles: they end and ring on this PC, whether or not a device watches.
+    pub timers: TimerService,
+    /// The alerts this PC keeps for all devices.
+    pub alerts: AlertService,
     /// Browser client files and the `web.enabled` switch.
     pub web: WebConfig,
 }
@@ -89,19 +101,66 @@ pub struct ServerDeps {
 pub struct DeviceAdmin {
     devices: Arc<std::sync::Mutex<DeviceStore>>,
     revoked: broadcast::Sender<String>,
+    disconnected: broadcast::Sender<String>,
     sessions: Sessions,
+    /// The connections of the alerts: a removed device leaves every list.
+    connections: Arc<ConnectionsStore>,
+}
+
+/// A paired device as the window lists it: its id, its name and whether it has the AI chats right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    pub chats_read: bool,
+    /// How many rights the device has; a device keeps at least one.
+    pub rights: usize,
 }
 
 impl DeviceAdmin {
+    /// Every paired device, in the order they were paired.
+    pub fn paired_devices(&self) -> Vec<PairedDevice> {
+        lock_devices(&self.devices)
+            .list()
+            .into_iter()
+            .map(|record| PairedDevice {
+                chats_read: record.scope_numbers.contains(&(Scope::ChatsRead as i32)),
+                rights: record.scope_numbers.len(),
+                id: record.device_id,
+                name: record.name,
+            })
+            .collect()
+    }
+
+    /// Takes removed devices out of every connection's list. A save that fails is logged
+    /// without any of the lists' content.
+    fn forget_in_connections(&self, devices: &[String]) {
+        if self.connections.forget_devices(devices).is_err() {
+            tracing::warn!("connections file could not be saved after a device was removed");
+        }
+    }
+
     /// The ids of the devices with an open, signed-in connection now, in order.
     pub fn connected_device_ids(&self) -> Vec<String> {
         connected_ids(&self.sessions)
+    }
+
+    /// Ends every open connection of a device, as Disconnect on the PC does. Each
+    /// connection closes with [`CLOSE_DISCONNECTED_ON_PC`]. The device stays paired:
+    /// nothing is stored, and it may sign in again. Returns whether a connection was open.
+    pub fn disconnect(&self, device_id: &str) -> bool {
+        let was_open = lock_sessions(&self.sessions).contains_key(device_id);
+        // With no connection open there is no receiver, which is fine.
+        let _ = self.disconnected.send(device_id.to_string());
+        tracing::info!("device disconnected on the PC");
+        was_open
     }
 
     /// Remove a paired device. Returns `Ok(false)` when no device has that id.
     pub fn remove_device(&self, device_id: &str) -> Result<bool, HostError> {
         let removed = lock_devices(&self.devices).remove(device_id)?;
         if removed {
+            self.forget_in_connections(&[device_id.to_string()]);
             // With no connection open there is no receiver, which is fine.
             let _ = self.revoked.send(device_id.to_string());
         }
@@ -115,6 +174,7 @@ impl DeviceAdmin {
     pub fn remove_all_devices(&self) -> Result<usize, HostError> {
         let removed = lock_devices(&self.devices).remove_all()?;
         let count = removed.len();
+        self.forget_in_connections(&removed);
         for device_id in removed {
             // With no connection open there is no receiver, which is fine.
             let _ = self.revoked.send(device_id);
@@ -200,6 +260,7 @@ pub struct Server {
     identity: HostIdentity,
     devices: Arc<std::sync::Mutex<DeviceStore>>,
     revoked: broadcast::Sender<String>,
+    disconnected: broadcast::Sender<String>,
     pairing: Arc<PairingManager>,
     approver: Arc<dyn PairingApprover>,
     usage: UsageService,
@@ -211,6 +272,8 @@ pub struct Server {
     power: Arc<dyn PowerBackend>,
     levels: LevelService,
     chats: ChatService,
+    timers: TimerService,
+    alerts: AlertService,
     web: WebConfig,
     /// Serializes pairing verification, host approval, device persistence, and
     /// token consumption so a single-use token can never admit two devices.
@@ -228,11 +291,13 @@ pub struct Server {
 impl Server {
     pub fn new(deps: ServerDeps) -> Self {
         let (revoked, _) = broadcast::channel(REVOCATION_CAPACITY);
+        let (disconnected, _) = broadcast::channel(REVOCATION_CAPACITY);
         let levels = LevelService::new(deps.levels, Arc::new(deps.macros.clone()));
         Self {
             identity: deps.identity,
             devices: Arc::new(std::sync::Mutex::new(deps.devices)),
             revoked,
+            disconnected,
             pairing: Arc::new(deps.pairing),
             approver: deps.approver,
             usage: deps.usage,
@@ -244,6 +309,8 @@ impl Server {
             power: deps.power,
             levels,
             chats: deps.chats,
+            timers: deps.timers,
+            alerts: deps.alerts,
             web: deps.web,
             pairing_gate: Mutex::new(()),
             approval_timeout: APPROVAL_TIMEOUT,
@@ -300,7 +367,9 @@ impl Server {
         DeviceAdmin {
             devices: Arc::clone(&self.devices),
             revoked: self.revoked.clone(),
+            disconnected: self.disconnected.clone(),
             sessions: Arc::clone(&self.sessions),
+            connections: self.alerts.connections_store(),
         }
     }
 
@@ -510,6 +579,7 @@ async fn handle_connection(
             // Subscribe before the store check so a removal that lands after
             // the check is still seen by this connection.
             let revoked = server.revoked.subscribe();
+            let disconnects = server.disconnected.subscribe();
             let device_id = auth.device_id.clone();
             let Some(scopes) = handle_auth(&server, &mut ws_sink, auth, &server_nonce).await?
             else {
@@ -525,6 +595,7 @@ async fn handle_connection(
                 Revocation {
                     device_id,
                     events: revoked,
+                    disconnects,
                 },
             )
             .await
@@ -847,6 +918,14 @@ async fn send_auth_failure(sink: &mut Sink) -> Result<(), ServerError> {
 struct Revocation {
     device_id: String,
     events: broadcast::Receiver<String>,
+    disconnects: broadcast::Receiver<String>,
+}
+
+/// Why a signed-in connection ends from the PC's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Removed,
+    Disconnected,
 }
 
 async fn run_authenticated(
@@ -886,17 +965,26 @@ async fn run_authenticated(
             power: Arc::clone(&server.power),
             levels: server.levels.clone(),
             chats: server.chats.clone(),
+            timers: server.timers.clone(),
+            alerts: server.alerts.clone(),
         },
         scopes,
         out_tx.clone(),
     )
+    .with_device(&revocation.device_id)
     .with_hold_times(server.hold_times);
 
+    // The close code sent with the end of this connection, when the PC ended it.
+    let mut closing = None;
     let result = loop {
         let next = tokio::select! {
             biased;
-            () = wait_for_revocation(&server, &mut revocation) => {
-                log_removed(&revocation.device_id);
+            ending = wait_for_ending(&server, &mut revocation) => {
+                if ending == Ending::Removed {
+                    log_removed(&revocation.device_id);
+                } else {
+                    closing = Some(CLOSE_DISCONNECTED_ON_PC);
+                }
                 break Ok(());
             }
             // The writer has stopped: the device takes nothing, or its connection broke.
@@ -920,8 +1008,12 @@ async fn run_authenticated(
         let mut taking = std::pin::pin!(take_message(&mut router, &out_tx, message));
         let time_left = tokio::select! {
             biased;
-            () = wait_for_revocation(&server, &mut revocation) => {
-                log_removed(&revocation.device_id);
+            ending = wait_for_ending(&server, &mut revocation) => {
+                if ending == Ending::Removed {
+                    log_removed(&revocation.device_id);
+                } else {
+                    closing = Some(CLOSE_DISCONNECTED_ON_PC);
+                }
                 REMOVAL_GRACE
             }
             () = tokio::time::sleep(server.button_silence), if holds => {
@@ -949,6 +1041,17 @@ async fn run_authenticated(
     router.release_held();
     router.end_chats().await;
     drop(router);
+    if let Some(code) = closing {
+        let frame = CloseFrame {
+            code: CloseCode::from(code),
+            reason: "".into(),
+        };
+        let _ = tokio::time::timeout(
+            WRITER_FLUSH_TIMEOUT,
+            out_tx.send(Message::Close(Some(frame))),
+        )
+        .await;
+    }
     drop(out_tx);
     // Give the writer a moment to send a close frame, then stop it. A handle
     // that finished in time is not polled again: it panics when polled twice.
@@ -1001,16 +1104,46 @@ fn log_removed(device_id: &str) {
 /// Completes once this connection's device has been removed. Lagged
 /// notifications re-check the store, so a dropped message cannot leave a
 /// removed device connected.
-async fn wait_for_revocation(server: &Server, revocation: &mut Revocation) {
+async fn wait_for_ending(server: &Server, revocation: &mut Revocation) -> Ending {
+    let Revocation {
+        device_id,
+        events,
+        disconnects,
+    } = revocation;
+    tokio::select! {
+        () = wait_for_revocation(server, device_id, events) => Ending::Removed,
+        () = wait_for_disconnect(device_id, disconnects) => Ending::Disconnected,
+    }
+}
+
+async fn wait_for_revocation(
+    server: &Server,
+    device_id: &str,
+    events: &mut broadcast::Receiver<String>,
+) {
     loop {
-        match revocation.events.recv().await {
-            Ok(removed) if removed == revocation.device_id => return,
+        match events.recv().await {
+            Ok(removed) if removed == device_id => return,
             Ok(_) => {}
             Err(broadcast::error::RecvError::Lagged(_)) => {
-                if !server.device_exists(&revocation.device_id) {
+                if !server.device_exists(device_id) {
                     return;
                 }
             }
+            Err(broadcast::error::RecvError::Closed) => {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
+/// Completes once Disconnect was asked for this connection's device. A lagged
+/// channel cannot say which ask was missed, so it waits on for the next one.
+async fn wait_for_disconnect(device_id: &str, asks: &mut broadcast::Receiver<String>) {
+    loop {
+        match asks.recv().await {
+            Ok(asked) if asked == device_id => return,
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
             Err(broadcast::error::RecvError::Closed) => {
                 std::future::pending::<()>().await;
             }
@@ -1043,7 +1176,9 @@ mod tests {
         let admin = DeviceAdmin {
             devices: Arc::new(std::sync::Mutex::new(store)),
             revoked,
+            disconnected: broadcast::channel(8).0,
             sessions: Sessions::default(),
+            connections: Arc::new(ConnectionsStore::load(None)),
         };
 
         let groups = admin.duplicates();
@@ -1095,7 +1230,9 @@ mod tests {
         let admin = DeviceAdmin {
             devices: Arc::new(std::sync::Mutex::new(store)),
             revoked,
+            disconnected: broadcast::channel(8).0,
             sessions: Sessions::default(),
+            connections: Arc::new(ConnectionsStore::load(None)),
         };
 
         assert!(!admin.set_power_control("missing", true).expect("grant"));
@@ -1144,7 +1281,9 @@ mod tests {
         let admin = DeviceAdmin {
             devices: Arc::new(std::sync::Mutex::new(store)),
             revoked,
+            disconnected: broadcast::channel(8).0,
             sessions: Sessions::default(),
+            connections: Arc::new(ConnectionsStore::load(None)),
         };
 
         assert!(!admin.set_chats_read("missing", true).expect("grant"));
@@ -1182,7 +1321,9 @@ mod tests {
         let admin = DeviceAdmin {
             devices: Arc::new(std::sync::Mutex::new(store)),
             revoked,
+            disconnected: broadcast::channel(8).0,
             sessions: Sessions::default(),
+            connections: Arc::new(ConnectionsStore::load(None)),
         };
         let both = [(Scope::SystemPower, true), (Scope::ChatsRead, true)];
 

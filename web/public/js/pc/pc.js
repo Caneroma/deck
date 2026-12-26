@@ -4,7 +4,7 @@
 import { h, setText, deckKey } from '../look/core.js';
 import { askSheet } from '../deck/ask.js';
 import { createRunMemory, keyView } from '../deck/model.js';
-import { limitsOf, powerOf, powerOutcome, POWER, aiService } from './model.js';
+import { limitsOf, powerOf, powerOutcome, POWER, aiService, batteryOf } from './model.js';
 import { createReadings, paintLimit } from './parts.js';
 import { createChatKeys, createChatSay } from '../deck/chats.js';
 
@@ -26,7 +26,30 @@ export function createPc({ root, store, kept, chats }) {
   let timer = null;               // for the next change the memory knows of
   const online = () => store.getState().connection === 'ready';
 
-  const readings = createReadings();
+  const readings = createReadings({ watts: true });
+
+  // ---- the Battery box: one box over both columns, after Disk. Only a PC with a battery of its own has it; the box is
+  // hidden otherwise (it takes no room). Name, percent and words come in that order for a screen reader.
+  const batteryBig = h('b', { class: 'big num' }), batteryLeft = h('span', { class: 'sl' });
+  const batteryWords = h('span', { class: 'w' }), batteryMeter = h('div', { class: 'meter' }, h('i'));
+  const batteryHealth = h('p', { class: 'sl bat-health', hidden: true });
+  const battery = h('div', { class: 'well stat bat', hidden: true },
+    h('span', { class: 'sl bat-name' }, 'Battery'), h('p', { class: 'bat-level' }, batteryBig, batteryLeft),
+    batteryWords, batteryMeter, batteryHealth);
+  readings.el.append(battery);
+  function paintBattery(system) {
+    const b = batteryOf(system);
+    battery.hidden = !b;
+    battery.classList.toggle('low', Boolean(b?.low));
+    if (!b) return;
+    setText(batteryBig, `${Math.round(b.percent)}%`);
+    setText(batteryLeft, b.left ? ` ${b.left}` : '');
+    setText(batteryWords, b.words);
+    batteryMeter.style.setProperty('--v', b.percent / 100);
+    batteryMeter.classList.toggle('bad', b.low);
+    setText(batteryHealth, b.health);
+    batteryHealth.hidden = !b.health;
+  }
 
   // ---- AI chats: each one in full, above the AI limits. Nothing is pressed here; the chats are only read.
   const chatKeys = createChatKeys({ full: true });
@@ -87,6 +110,7 @@ export function createPc({ root, store, kept, chats }) {
         setText(r.right, row.used);
         paintLimit(r.meter, row.percent, p.ago !== null);
         setText(r.reset, row.reset);
+        r.reset.classList.toggle('ahead', Boolean(row.ahead?.runsOut));   // a limit that runs out: the light colour
       });
       setText(entry.note, p.note ?? '');
       entry.note.hidden = !p.note;
@@ -169,7 +193,10 @@ export function createPc({ root, store, kept, chats }) {
     el.inert = !on;
     if (!on) shutAsk();          // the PC is away: a question about it closes
     readings.el.hidden = !flags.system;
-    if (flags.system) readings.paint(kept);
+    if (flags.system) {
+      readings.paint(kept);
+      paintBattery(kept.system);
+    }
     ai.hidden = !flags.usage;
     if (flags.usage) paintLimits(s);
     paintChats(chats ? chats.right() : null, chats ? chats.views() : [], on);

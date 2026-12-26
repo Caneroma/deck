@@ -47,6 +47,10 @@ const VERSION_TOP: f32 = 10.0;
 const VERSION_BOTTOM: f32 = 12.0;
 const VERSION_SIDE: f32 = 12.0;
 const VERSION_GAP: f32 = 8.0;
+/// The key cap `?` at the right of Shortcuts: 26 by 22 points, with 9px corners.
+const KEYCAP_WIDTH: f32 = 26.0;
+const KEYCAP_HEIGHT: f32 = 22.0;
+const KEYCAP_RADIUS: f32 = 9.0;
 /// A button above Quit: a 44px face on a 4px side, with 14px words.
 const VERSION_BUTTON_FACE: f32 = 44.0;
 const VERSION_BUTTON_HEIGHT: f32 = VERSION_BUTTON_FACE + key::BUTTON.lip;
@@ -77,6 +81,8 @@ pub struct SidebarOutcome {
     pub picked: Option<Section>,
     /// A button above Quit was pressed.
     pub update: Option<UiAction>,
+    /// The row Shortcuts was pressed: the list of shortcuts opens.
+    pub shortcuts: bool,
     /// Quit was pressed.
     pub quit: bool,
     /// Where the Quit entry is, for the panel that asks before quitting.
@@ -143,11 +149,17 @@ pub fn focus_entry(ctx: &egui::Context, section: Section) {
 /// Whether `id` is one of the menu's: an entry, a button about the version, or Quit.
 pub fn holds(id: Id) -> bool {
     // There are never more buttons about the version than entries.
-    (0..MENU.len()).any(|index| entry_id(index) == id || update_id(index) == id) || id == quit_id()
+    (0..MENU.len()).any(|index| entry_id(index) == id || update_id(index) == id)
+        || id == shortcuts_id()
+        || id == quit_id()
 }
 
 pub fn quit_id() -> Id {
     Id::NULL.with("drawerdeck-menu-quit")
+}
+
+pub fn shortcuts_id() -> Id {
+    Id::NULL.with("drawerdeck-menu-shortcuts")
 }
 
 fn update_id(index: usize) -> Id {
@@ -200,8 +212,9 @@ pub fn show(ui: &mut egui::Ui, view: &SidebarView) -> SidebarOutcome {
                     outcome.picked = Some(section);
                 }
             }
-            let bottom = bottom_of_menu(ui, view, live);
+            let bottom = bottom_of_menu(ui, view);
             outcome.update = bottom.update;
+            outcome.shortcuts = bottom.shortcuts;
             outcome.quit = bottom.quit;
             outcome.quit_rect = Some(bottom.quit_rect);
             outcome
@@ -212,13 +225,15 @@ pub fn show(ui: &mut egui::Ui, view: &SidebarView) -> SidebarOutcome {
 /// What stands at the foot of the menu, and what was pressed there.
 struct Bottom {
     update: Option<UiAction>,
+    shortcuts: bool,
     quit: bool,
     quit_rect: Rect,
 }
 
 /// The count, the version's block and Quit, placed from the menu's foot upwards
 /// and drawn from the top down, so that Tab reaches a button above Quit first.
-fn bottom_of_menu(ui: &mut egui::Ui, view: &SidebarView, live: bool) -> Bottom {
+fn bottom_of_menu(ui: &mut egui::Ui, view: &SidebarView) -> Bottom {
+    let live = matches!(view.presence, Presence::Running(_));
     let area = ui.max_rect();
     let buttons: &[Step] = if live { &view.version.steps } else { &[] };
     let inner = area.width() - 2.0 * VERSION_SIDE;
@@ -234,7 +249,8 @@ fn bottom_of_menu(ui: &mut egui::Ui, view: &SidebarView, live: bool) -> Bottom {
         + buttons.len() as f32 * (VERSION_GAP + VERSION_BUTTON_HEIGHT)
         + VERSION_BOTTOM;
     let quit_rect = Rect::from_min_max(pos2(area.left(), area.bottom() - ENTRY_HEIGHT), area.max);
-    let block_top = quit_rect.top() - ABOVE_QUIT - block;
+    let shortcuts_rect = quit_rect.translate(vec2(0.0, -ENTRY_HEIGHT));
+    let block_top = shortcuts_rect.top() - ABOVE_QUIT - block;
     let count = Rect::from_min_size(
         pos2(area.left(), block_top - BLOCK_GAP - COUNT_HEIGHT),
         vec2(area.width(), COUNT_HEIGHT),
@@ -275,15 +291,62 @@ fn bottom_of_menu(ui: &mut egui::Ui, view: &SidebarView, live: bool) -> Bottom {
         top += VERSION_BUTTON_HEIGHT;
     }
 
+    // Shortcuts is the row above Quit: it lists the keys and gestures, so it works also
+    // while the host is not up.
+    let shortcuts = shortcuts_row(&mut ui.new_child(UiBuilder::new().max_rect(shortcuts_rect)));
     let quit = quit_row(
         &mut ui.new_child(UiBuilder::new().max_rect(quit_rect)),
         live,
     );
     Bottom {
         update,
+        shortcuts,
         quit: quit.0,
         quit_rect: quit.1,
     }
+}
+
+/// The row Shortcuts: the keyboard picture, its words, and at its right the key cap
+/// `?`. Returns whether it was pressed (a click, Enter or Space).
+fn shortcuts_row(ui: &mut egui::Ui) -> bool {
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ENTRY_HEIGHT), Sense::hover());
+    let id = shortcuts_id();
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    key::keep_arrows(ui, &response);
+    let (acted, down) = key::press(ui, id, true, &response);
+    paint_row(
+        ui,
+        rect,
+        "Shortcuts",
+        "keyboard",
+        response.hovered() || down,
+        false,
+        None,
+    );
+    let cap = Rect::from_min_size(
+        pos2(
+            rect.right() - 12.0 - KEYCAP_WIDTH,
+            rect.center().y - KEYCAP_HEIGHT / 2.0,
+        ),
+        vec2(KEYCAP_WIDTH, KEYCAP_HEIGHT),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(cap, corners(KEYCAP_RADIUS), TRAY);
+    painter.text(
+        cap.center(),
+        Align2::CENTER_CENTER,
+        "?",
+        fonts::text(COUNT_SIZE),
+        SOFT,
+    );
+    if response.has_focus() && key::keyboard_in_use(ui) {
+        key::outline(ui.painter(), rect, ENTRY_RADIUS);
+    }
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, "Shortcuts"));
+    acted
 }
 
 fn entry_id(index: usize) -> Id {
@@ -310,7 +373,7 @@ fn menu_keys(ui: &egui::Ui, view: &SidebarView) -> Option<Section> {
     let entries: Vec<Id> = (0..MENU.len())
         .map(entry_id)
         .chain((0..view.version.steps.len()).map(update_id))
-        .chain([quit_id()])
+        .chain([shortcuts_id(), quit_id()])
         .collect();
     let focused = ui.ctx().memory(|m| m.focused())?;
     let current = entries.iter().position(|id| *id == focused)?;
@@ -675,6 +738,12 @@ mod tests {
         menu.frame(vec![key(KeyCode::Enter, true)]);
         menu.frame(vec![key(KeyCode::Enter, false)]);
         assert_eq!(menu.outcome.update, Some(UiAction::Check));
+        // Shortcuts is the stop between the button and Quit.
+        menu.frame(vec![key(KeyCode::Tab, true)]);
+        menu.frame(vec![key(KeyCode::Tab, false)]);
+        menu.frame(vec![key(KeyCode::Enter, true)]);
+        menu.frame(vec![key(KeyCode::Enter, false)]);
+        assert!(menu.outcome.shortcuts, "Shortcuts comes before Quit");
         menu.frame(vec![key(KeyCode::Tab, true)]);
         menu.frame(vec![key(KeyCode::Tab, false)]);
         menu.frame(vec![key(KeyCode::Enter, true)]);

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="DrawerDeck on a PC, a phone and a tablet: the same deck of colored buttons, a volume wheel and a brightness slider" width="100%">
+  <img src="docs/screenshots/hero.png" alt="DrawerDeck on a PC, a phone and a tablet: the same deck of colored buttons with a volume wheel, a brightness slider and a running timer" width="100%">
 </p>
 
 <p align="center">
@@ -76,22 +76,31 @@ Not everything is a button. **Wheels** and **sliders** set the volume, your mic'
 of your own presses any two shortcuts: zoom in and out, next and previous tab, a bigger or smaller brush.
 
 Buttons tell you what is going on: *Opening*, *Running*, *Done*, *On*, *Muted*. Choose from 1,500 pictures and seven
-colors, sort your buttons into decks, and drag them where you want them.
+colors, sort your buttons into decks, and drag them where you want them. A button can be one, two or four tiles large, and
+a deck looks the same on every device.
+
+Three more tiles do something of their own: a **timer** that rings on your PC, your **music** with its cover, and your
+**AI limits** with the time until they reset.
 
 ### Everything else on your phone
 
-<img src="docs/screenshots/phone-pages.png" alt="Four phone pages: Music with cover and volume wheel, Touchpad, PC readings with AI chats and AI limits, and the deck with the music drawer open" width="100%">
+<img src="docs/screenshots/phone-pages.png" alt="Four phone pages: Music with cover and volume wheel, the numpad, PC readings with battery, AI chats and AI limits, and the deck with the music drawer open" width="100%">
 
 - **Music.** Play, skip, seek and set the volume of whatever plays on your PC. On the deck, the player waits in a drawer
   at the bottom until you pull it up.
-- **Touchpad and keyboard.** Move, click, scroll and drag, or type on your phone and send the text to your PC.
+- **Touchpad, keyboard and numpad.** Move, click, scroll and drag, or type on your phone and send the text to your PC.
+  Three fingers show all windows or change the desktop, and the numpad has large keys for long columns of numbers.
 - **PC.** Processor, graphics, memory and disk at a glance, and buttons to lock, sleep, restart or turn off.
-- **AI.** How much of your Claude, OpenCode Go and Antigravity limits is used, and which chat is working, done, or
-  waiting for your answer.
+- **AI.** How much of your Claude, OpenCode Go and Antigravity limits is used and when they reset, and which chat is
+  working, done, or waiting for your answer.
+- **Alerts.** An AI chat that waits for you, or a script that failed, stands at the top of your deck. Swipe that row for
+  your PC's readings, and choose what it shows.
+- **A calm clock.** With **Keep awake** on, the phone stays on beside your PC, and turns into a dim clock when you leave it
+  alone.
 
 ### Made for tablets too
 
-<img src="docs/screenshots/tablet-deck.png" alt="The deck on a tablet: buttons, wheel and slider on the left, readings and AI chats on the right, the player at the bottom" width="100%">
+<img src="docs/screenshots/tablet-deck.png" alt="A deck on a tablet: buttons and the large music tile on the left, readings, alerts, AI chats and AI limits on the right" width="100%">
 
 <p align="center">
   <img src="docs/screenshots/tablet-touchpad.png" alt="Touchpad and keyboard side by side on a tablet" width="49%">
@@ -131,7 +140,7 @@ browser is up to date.
 #### My phone cannot reach the PC
 
 Check that both are on the same network, and not on a guest Wi-Fi. If your PC has a firewall, allow DrawerDeck (port
-47653). The [troubleshooting notes](docs/setup.md#6-troubleshooting) go through the rest.
+47653). The [troubleshooting notes](docs/setup.md#7-troubleshooting) go through the rest.
 
 #### The touchpad does nothing on Linux
 

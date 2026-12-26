@@ -84,14 +84,14 @@ async fn browser_upgrade_is_refused_before_pairing_when_web_is_disabled() {
     let (approver, _decisions) = ScriptedApprover::new();
     let harness = start_harness(HostOptions {
         approver: approver.clone(),
-        web: Some(WebConfig {
-            enabled: false,
-            assets: vec![AssetFile {
+        web: Some(WebConfig::with_assets(
+            false,
+            vec![AssetFile {
                 path: "index.html",
                 mime: "text/html; charset=utf-8",
                 bytes: b"<!doctype html>",
             }],
-        }),
+        )),
         ..HostOptions::default()
     })
     .await;

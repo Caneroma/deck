@@ -10,6 +10,7 @@ const homeScreen = watchHomeScreen();
 const MOCK_PRESETS = Object.freeze({
   unpaired: Object.freeze({ connection: 'idle', deviceId: null, hostId: null, hostName: null, layout: null }),
   offline: Object.freeze({ connection: 'offline' }),
+  disconnected: Object.freeze({ connection: 'failed', connectWord: 'disconnected' }),
 });
 
 async function loadStore() {
@@ -17,7 +18,24 @@ async function loadStore() {
   const useMock = params.get('mock') === '1' && globalThis.location.protocol === 'http:';
   if (useMock) {
     const mock = await import('./core/mock-store.js');
-    return mock.createMockStore({ state: MOCK_PRESETS[params.get('mockState')] ?? {} });
+    const name = params.get('mockState');
+    const data = await import('./core/mock-data.js');
+    const state = name === 'tiles' ? { macros: data.tilesMacros() }
+      : name === 'tiles-signed-out' ? { macros: data.tilesMacros(), usage: data.signedOutUsage() }
+      : name === 'tiles-quiet' ? { macros: data.tilesMacros(), media: data.quietMedia() }
+      : name === 'limits' ? { macros: data.limitsMacros(), usage: data.limitsUsage() }
+      : name === 'limits-states' ? { macros: data.limitsMacros(), usage: data.limitsStatesUsage() }
+      : name === 'touch-off' ? { layout: data.touchOffLayout() }
+      : name === 'timers' ? { ...data.timersMacros(), timersAt: performance.now() }
+      : name === 'alerts' ? { alerts: data.alertsList() }
+      : name === 'alerts-quiet' ? { alerts: data.alertsList('quiet') }
+      : name === 'alerts-sources' ? { alerts: data.alertsList('sources') }
+      : name === 'row-full' ? { ...data.timersMacros(), alerts: data.alertsList(), chats: data.chatsList(), timersAt: performance.now() }
+      : name === 'row-chats' ? { chats: data.chatsList(), ...data.timersMacros(), timersAt: performance.now() }
+      : (MOCK_PRESETS[name] ?? {});
+    const store = mock.createMockStore({ state });
+    globalThis.__mockStore = store;   // the screenshot and touch checks read what the page sent (mock mode only)
+    return store;
   }
   const core = await import('./core/store.js');
   return core.createStore();

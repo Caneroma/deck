@@ -7,9 +7,11 @@ import { statsOf } from './model.js';
 const SVG = 'http://www.w3.org/2000/svg';
 const GRAPH_KEY = { Processor: 'cpu', Graphics: 'gpu' };
 
-// one reading, made once: Processor and Graphics have a graph, Memory and Disk a meter
-function makeReading(label, graph) {
+// one reading, made once: Processor and Graphics have a graph, Memory and Disk a meter. The PC page shows the watts
+// at the right of a graph's name (`watts`); the tablet's side column does not.
+function makeReading(label, graph, watts) {
   const big = h('b', { class: 'big num' }), small = h('span', { class: 'sl' });
+  const wattsEl = watts ? h('span', { class: 'w' }) : null;
   let meter = null, poly = null, tail;
   if (graph) {
     const svg = document.createElementNS(SVG, 'svg');
@@ -24,8 +26,9 @@ function makeReading(label, graph) {
     meter = h('div', { class: 'meter' }, h('i'));
     tail = meter;
   }
-  const el = h('div', { class: 'well stat', hidden: true }, h('span', { class: 'sl' }, label), h('p', {}, big, small), tail);
-  return { el, big, small, meter, poly };
+  const name = wattsEl ? h('div', { class: 'sthead' }, h('span', { class: 'sl' }, label), wattsEl) : h('span', { class: 'sl' }, label);
+  const el = h('div', { class: 'well stat', hidden: true }, name, h('p', {}, big, small), tail);
+  return { el, big, small, meter, poly, watts: wattsEl };
 }
 
 // one line per graph point: the last 60 loads, left to right; a gap where the PC sent none
@@ -38,9 +41,10 @@ function pointsOf(values) {
 }
 
 /** The four readings, two by two. Graphics is hidden while the PC gives neither its load nor a temperature for it.
- *  paint(kept) fills them from the last news (deck/kept.js). */
-export function createReadings() {
-  const readings = new Map(['Processor', 'Graphics', 'Memory', 'Disk'].map((label) => [label, makeReading(label, label in GRAPH_KEY)]));
+ *  `watts` puts the watts of Processor and Graphics beside their names (the PC page). paint(kept) fills them from the
+ *  last news (deck/kept.js). */
+export function createReadings({ watts = false } = {}) {
+  const readings = new Map(['Processor', 'Graphics', 'Memory', 'Disk'].map((label) => [label, makeReading(label, label in GRAPH_KEY, watts && label in GRAPH_KEY)]));
   const el = h('div', { class: 'grid2' }, [...readings.values()].map((r) => r.el));
   function paint(kept) {
     const list = statsOf(kept.system), shown = new Set(list.map((s) => s.label));
@@ -49,6 +53,10 @@ export function createReadings() {
       const r = readings.get(s.label);
       setText(r.big, s.big);
       setText(r.small, s.small && ` ${s.small}`);   // the gap is a real space, read aloud too
+      if (r.watts) {
+        setText(r.watts, s.watts ?? '');
+        r.watts.classList.toggle('soft', s.wattsSoft === true);
+      }
       if (r.meter) {
         const pct = s.percent ?? 0;
         r.meter.style.setProperty('--v', pct / 100);

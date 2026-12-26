@@ -29,7 +29,7 @@ export function homeScreenWay({ userAgent = '', maxTouchPoints = 0, standalone =
 }
 
 // Read once at load: the Fullscreen API changes display-mode later, and full screen is not "installed".
-function runsFromHomeScreen(win) {
+export function runsFromHomeScreen(win) {
   const query = win.matchMedia ? (q) => win.matchMedia(q).matches : () => false;
   return query('(display-mode: standalone)') || query('(display-mode: minimal-ui)') || win.navigator?.standalone === true;
 }

@@ -90,6 +90,9 @@ message Request {
     SetLevelRequest set_level = 22;
     TurnKeysRequest turn_keys = 23;
     ChooseRequest choose = 24;
+    SetTimerRequest set_timer = 25;
+    StopTimerRequest stop_timer = 26;
+    ClearAlertsRequest clear_alerts = 27;
   }
 }
 
@@ -110,6 +113,10 @@ enum Stream {
   STREAM_CONFIG = 5;
   // The AI chats: a ChatList, sent while watched and needs SCOPE_CHATS_READ.
   STREAM_CHATS = 6;
+  // The timers of the timer tiles: a TimerList, sent at each change while watched; needs SCOPE_MACROS_READ.
+  STREAM_TIMERS = 7;
+  // The alerts: an AlertList, sent at each change while watched. Each device gets what its rights allow.
+  STREAM_ALERTS = 8;
 }
 
 message RefreshUsageRequest {
@@ -171,6 +178,21 @@ message ChooseRequest {
   uint32 choice = 2;
 }
 
+// Sets the timer of a timer tile and starts it. `length_ms` is from 1000 to 86400000; the
+// PC cleans the name (no control characters, at most 40 characters). A timer that runs or
+// is up starts again. Needs the scope that running a button needs. A tile of another kind is refused.
+message SetTimerRequest {
+  string macro_id = 1;
+  string name = 2;
+  uint64 length_ms = 3;
+}
+
+// Stops the timer of a timer tile: it rests, and a ringing timer stops ringing. Nothing to
+// stop is no error. Needs the scope that running a button needs. A tile of another kind is refused.
+message StopTimerRequest {
+  string macro_id = 1;
+}
+
 message PingRequest {
   uint64 client_time_ms = 1;
 }
@@ -230,6 +252,8 @@ message Event {
     MediaSnapshot media = 4;
     HostConfig host_config = 5;
     ChatList chat_list = 6;
+    TimerList timer_list = 7;
+    AlertList alert_list = 8;
   }
 }
 
@@ -304,6 +328,30 @@ message SystemSnapshot {
   repeated HardwareSensor sensors = 13;
   repeated DiskUsage disks = 14;
   repeated WakeTarget wake_targets = 15;
+  optional PowerReadings power = 16;
+}
+
+message PowerReadings {
+  optional double processor_watts = 1;  // the processor's chip, with graphics built into it
+  optional double graphics_watts = 2;   // a graphics card of its own
+  bool graphics_asleep = 3;
+  optional BatteryReading battery = 4;  // only a PC with a battery of its own
+}
+
+message BatteryReading {
+  double percent = 1;
+  BatteryState state = 2;
+  optional double watts = 3;            // into or out of the battery, always positive
+  optional uint64 seconds_left = 4;     // until empty, while it is used up
+  optional double health_percent = 5;   // what it holds now, against when it was new
+}
+
+enum BatteryState {
+  BATTERY_STATE_UNSPECIFIED = 0;
+  BATTERY_STATE_CHARGING = 1;
+  BATTERY_STATE_DISCHARGING = 2;
+  BATTERY_STATE_FULL = 3;
+  BATTERY_STATE_IDLE = 4;
 }
 
 message WakeTarget {
@@ -372,11 +420,21 @@ message Macro {
   bool blind = 16;
   // The outputs of a one-of-a-few button, in the order they are shown.
   repeated Choice choices = 17;
-  // Where the button stands in a phone's grid of 3 columns and in a tablet's of 4.
-  // Set only for a deck that was arranged by hand in that grid. A wheel and a
-  // slider take two places from here, one of a few one for each of its outputs.
+  // A phone's place in a grid of 3 columns. Not sent any more: `place` is the one
+  // arrangement. An older host still sends it.
   GridPlace phone_place = 18;
+  // The same place as `place`, sent for a page that is still open from before the
+  // one arrangement.
   GridPlace tablet_place = 19;
+  // The one arrangement: where the button stands in its deck, 4 columns on every
+  // device, and how many tiles it takes. Set for every button;
+  // an older host sends none of the three.
+  GridPlace place = 20;
+  // How many tiles the button takes across (`wide`) and down (`high`).
+  uint32 wide = 21;
+  uint32 high = 22;
+  // The provider whose AI limits an AI limits tile shows (`claude`, ...); empty for other buttons.
+  string limits_of = 23;
 }
 
 // A place in a deck's grid, counted from 0.
@@ -390,6 +448,12 @@ enum Control {
   CONTROL_WHEEL = 1;
   CONTROL_SLIDER = 2;
   CONTROL_ONE_OF_A_FEW = 3;
+  // The Music tile: cover, title, artist and the music bar's buttons (no control of its own).
+  CONTROL_MUSIC = 4;
+  // The AI limits tile: shows the periods of the provider in `limits_of`; nothing to press.
+  CONTROL_LIMITS = 5;
+  // The timer tile: set, stopped and rung by the PC (STREAM_TIMERS); never run.
+  CONTROL_TIMER = 6;
 }
 
 // One output of a one-of-a-few button. The id is a number of the PC's own; the
@@ -461,6 +525,7 @@ message InputEvent {
     PointerScroll pointer_scroll = 3;
     KeyChord key_chord = 4;
     TextInput text_input = 5;
+    DesktopAction desktop_action = 6;
   }
 }
 
@@ -501,6 +566,19 @@ message KeyChord {
 
 message TextInput {
   string text = 1;
+}
+
+message DesktopAction {
+  DesktopActionKind action = 1;
+}
+
+enum DesktopActionKind {
+  DESKTOP_ACTION_KIND_UNSPECIFIED = 0;
+  DESKTOP_ACTION_KIND_ALL_WINDOWS = 1;
+  DESKTOP_ACTION_KIND_SHOW_DESKTOP = 2;
+  DESKTOP_ACTION_KIND_NEXT_DESKTOP = 3;
+  DESKTOP_ACTION_KIND_PREVIOUS_DESKTOP = 4;
+  DESKTOP_ACTION_KIND_SWITCH_PROGRAMS = 5;
 }
 
 enum PlaybackState {
@@ -634,4 +712,55 @@ message Chat {
   string title = 3;
   ChatState state = 4;
   uint64 since_ms = 5;
+}
+
+// The timers of the timer tiles as the PC has them now: one Timer for each tile that has
+// been set since the PC started, running, up or resting. Sent at each change, never each second.
+message TimerList {
+  repeated Timer timers = 1;
+}
+
+// One timer tile. `left_ms` is the time to its end, counted when the list was sent; it is
+// zero unless the timer runs. `length_ms` is the length it was set to.
+message Timer {
+  string macro_id = 1;
+  string name = 2;
+  TimerState state = 3;
+  uint64 length_ms = 4;
+  uint64 left_ms = 5;
+}
+
+enum TimerState {
+  TIMER_STATE_UNSPECIFIED = 0;
+  TIMER_STATE_RESTING = 1;
+  TIMER_STATE_RUNNING = 2;
+  TIMER_STATE_UP = 3;
+}
+
+// An alert: something the PC says for the person. `source` is who says it ("Claude Code",
+// "OpenCode", "Antigravity", "Button", "Script" or "GitHub"); `what` is the matter as a word
+// the page writes: "waits" (the chat asks, or reviews wait; needs_you is true), "failed",
+// "done", "says" (the words of a script) or "mentioned" (somebody mentioned the person on
+// GitHub); the ones that are not "waits" never wait. `name` is the chat's title, the button's
+// name, the script's words, the project of a GitHub matter or a count of reviews with its
+// project, and may be empty. Nothing else of a chat or a run leaves the PC.
+message Alert {
+  uint64 id = 1;
+  string source = 2;
+  string what = 3;
+  string name = 4;
+  bool needs_you = 5;
+  uint64 since_ms = 6;
+}
+
+// The alerts this device may see, what waits first, then the others, the newest first inside each.
+message AlertList {
+  repeated Alert alerts = 1;
+}
+
+// Takes the alerts with these ids that do not wait. Empty: every alert that does not wait
+// (a tap on Clear). A waiting alert is never taken by a tap; it goes when it no longer waits.
+// Nothing is an error: an id the device may not see or that is gone is skipped.
+message ClearAlertsRequest {
+  repeated uint64 ids = 1;
 }

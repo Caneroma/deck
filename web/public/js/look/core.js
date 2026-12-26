@@ -45,6 +45,15 @@ export function drawIcon(el, name) {
   }
 }
 export const setText = (el, t) => { if (el.textContent !== String(t)) el.textContent = t; };
+/** A name as its words and the spaces between them: ['Visual', ' ', 'Studio']. */
+export const wordsOf = (name) => String(name ?? '').split(/(\s+)/).filter((part) => part !== '');
+/** A name set as words, each in a span of its own: a word too long for its tile is cut with "…" (client.css, .panel .nm). */
+export function setWords(el, name) {
+  const text = String(name ?? '');
+  if (el.dataset.words === text) return;
+  el.dataset.words = text;
+  el.replaceChildren(...wordsOf(text).map((part) => (/\s/.test(part) ? part : h('span', {}, part))));
+}
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const buzz = p => { if (navigator.vibrate && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate(p); };   // browsers refuse before the first touch
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -150,7 +159,7 @@ export function deckKey(view, { tap, hold, keys } = {}) {
     if (k.id != null) el.dataset.id = k.id;
     el.classList.toggle('lamped', !!k.lamp); el.classList.toggle('two', !!(k.word || k.time)); el.classList.toggle('warned', !!k.warn);
     drawIcon(ic, k.icon);
-    setText(nm, k.name); setText(word, k.word || ''); setText(time, k.time || '');
+    setWords(nm, k.name); setText(word, k.word || ''); setText(time, k.time || '');
     el.setAttribute('aria-label', [k.name, k.say || k.word || (k.state === 'running' && 'Running')].filter(Boolean).join(', '));
     el.setAttribute('aria-disabled', String(!!k.away));
   };

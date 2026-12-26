@@ -4,7 +4,6 @@
 //! row that asks for it, and the Updates row last. Each switch applies at once; one
 //! that cannot be stored goes back and a soft line says why.
 
-use deck_host::macros::places::Grid;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -221,18 +220,6 @@ impl SettingsSection {
     pub fn remember_buttons_made(&mut self, made: u32) {
         if self.settings.buttons_made != made {
             self.settings.buttons_made = made;
-            self.persist();
-        }
-    }
-
-    /// The grid shown last, as stored in `desktop.json`.
-    pub fn deck_grid(&self) -> Grid {
-        self.settings.deck_grid
-    }
-
-    pub fn remember_deck_grid(&mut self, grid: Grid) {
-        if self.settings.deck_grid != grid {
-            self.settings.deck_grid = grid;
             self.persist();
         }
     }

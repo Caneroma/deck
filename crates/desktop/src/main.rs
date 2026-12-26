@@ -28,6 +28,8 @@ mod section_head;
 mod sections;
 mod settings;
 mod settings_section;
+mod shortcuts;
+mod shortcuts_sheet;
 mod sidebar;
 mod startup;
 mod switches;
@@ -157,8 +159,38 @@ fn init_logging(data_dir: &Path) {
         .try_init();
 }
 
+/// The words of `drawerdeck alert <words>`, when the arguments are that command: the
+/// words after `alert`, joined by spaces.
+fn alert_words(args: &[String]) -> Option<String> {
+    let (first, rest) = args.split_first()?;
+    (first == "alert").then(|| rest.join(" ").trim().to_string())
+}
+
+/// Asks the running DrawerDeck for a script's alert. Nothing else starts for it: no window,
+/// no log. Prints one line; 0 when the alert was taken, 1 otherwise.
+fn run_alert(words: &str) -> i32 {
+    if words.is_empty() {
+        println!("{}", deck_host::connections::scripts::NO_WORDS_LINE);
+        return 1;
+    }
+    match deck_host::tray::send_script_alert(&default_data_dir(), words) {
+        Ok((taken, line)) => {
+            println!("{line}");
+            i32::from(!taken)
+        }
+        Err(line) => {
+            println!("{line}");
+            1
+        }
+    }
+}
+
 fn main() {
-    let parsed = match parse_args(std::env::args().skip(1)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(words) = alert_words(&args) {
+        std::process::exit(run_alert(&words));
+    }
+    let parsed = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("drawerdeck: {error}\n\n{USAGE}");
@@ -246,6 +278,19 @@ mod tests {
     fn usage_documents_the_minimized_flag() {
         assert!(USAGE.contains("--minimized"));
         assert!(USAGE.contains("Quit"));
+    }
+
+    #[test]
+    fn alert_is_a_command_of_its_own_and_its_words_are_the_rest() {
+        let args =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|a| (*a).to_string()).collect() };
+        assert_eq!(
+            alert_words(&args(&["alert", "Backup", "is done"])),
+            Some("Backup is done".to_string())
+        );
+        assert_eq!(alert_words(&args(&["alert"])), Some(String::new()));
+        assert_eq!(alert_words(&args(&["--dev"])), None);
+        assert_eq!(alert_words(&args(&[])), None);
     }
 
     #[test]

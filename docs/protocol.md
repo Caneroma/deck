@@ -86,6 +86,16 @@ express. Wire protocol version is `1` (`Envelope.protocol_version = 1`,
    server_time_ms }` then close. The connection proceeds only after a successful
    `AuthResult`.
 
+### Close codes
+
+- `4001` (`CLOSE_DISCONNECTED_ON_PC`): the PC ended a signed-in connection with Disconnect in
+  DrawerDeck. Only the connections of that device close with it, and the device stays
+  paired: nothing is stored, and the device may sign in again. A browser client that gets
+  `4001` does not connect again by itself (no timer, no network event, no visible page):
+  only its own "Connect again" or a load of the page connects it. A browser client that
+  does not know the code connects again as it does after any other close.
+- Removing a device closes its connections with the normal close, without a code.
+
 ## Signatures
 
 - Device keys are ECDSA P-256. Signatures use SHA-256 over the exact UTF-8 transcript bytes.
@@ -183,11 +193,14 @@ are protocol violations and close the connection.
 
 | Request body | Required scope | Success result | Errors (code, retryable, message) |
 |---|---|---|---|
-| `Watch { stream }` | stream's scope: `USAGE`→`USAGE_READ`, `SYSTEM`→`SYSTEM_READ`, `MACROS`→`MACROS_READ`, `MEDIA`→`SYSTEM_READ`, `CONFIG`→none (any paired device) | `Ack` first, then current `Event` | `INVALID_ARGUMENT` (false, "Invalid stream"); `PERMISSION_DENIED` (false, "Permission denied") |
+| `Watch { stream }` | stream's scope: `USAGE`→`USAGE_READ`, `SYSTEM`→`SYSTEM_READ`, `MACROS`→`MACROS_READ`, `MEDIA`→`SYSTEM_READ`, `TIMERS`→`MACROS_READ`, `ALERTS`→none (each device gets what its rights allow), `CONFIG`→none (any paired device) | `Ack` first, then current `Event` | `INVALID_ARGUMENT` (false, "Invalid stream"); `PERMISSION_DENIED` (false, "Permission denied") |
 | `Unwatch { stream }` | stream's scope (same mapping; `CONFIG` needs none) | `Ack` | `INVALID_ARGUMENT`; `PERMISSION_DENIED` |
 | `RefreshUsage { provider_id }` | `USAGE_READ` | `Ack` after the refresh attempt | `PERMISSION_DENIED`; `NOT_FOUND` (false, "Provider not found") for unknown id; `RATE_LIMITED` (true, "Refresh rate limited; try again in Ns.") during the per-provider manual cooldown (`manual_cooldown_secs`, default 60 s), or while the provider is backing off; `INTERNAL` (true, "Provider refresh failed") when a named provider fetch fails; `INTERNAL` (false, "Internal error") |
 | `RunMacro { macro_id, confirm_acknowledged }` | `MACROS_RUN` | `MacroRunAck { run_id }` once accepted | `PERMISSION_DENIED`; `NOT_FOUND` (false, "Macro not found"); `CONFIRM_REQUIRED` (false, "Macro requires confirmation"); `BUSY` (true, "Macro is busy") for same-macro or concurrency limit; `INTERNAL` |
 | `StopMacro { macro_id }` | `MACROS_RUN` | `Ack`, also when nothing of the button is running | `PERMISSION_DENIED`; `NOT_FOUND` (false, "Macro not found") |
+| `ClearAlerts { ids }` | none: a device clears only what its rights let it see | `Ack`; empty `ids` takes every alert that does not wait, and a waiting alert is never taken by a tap | none; an id that is not there or not seen is skipped |
+| `SetTimer { macro_id, name, length_ms }` | `MACROS_RUN` | `Ack` once the timer runs (again when it runs or is up) | `PERMISSION_DENIED`; `NOT_FOUND` (false, "Macro not found"); `INVALID_ARGUMENT` (false, "Not a timer tile") for another kind; `INVALID_ARGUMENT` (false, "A timer runs from 1 second to 24 hours") for a length outside 1000 to 86400000 ms |
+| `StopTimer { macro_id }` | `MACROS_RUN` | `Ack`, also when the timer rests already; a ringing timer stops ringing | `PERMISSION_DENIED`; `NOT_FOUND`; `INVALID_ARGUMENT` (false, "Not a timer tile") |
 | `HoldKeys { macro_id, again }` | `MACROS_RUN` | `Ack`: the keys are down | `PERMISSION_DENIED`; `NOT_FOUND` (false, "Macro not found") for a button that does not hold keys; `NOT_HELD` (false, "Those keys are not held") for `again` when this connection holds nothing for the button; `INTERNAL` (false, "Couldn't press the keys on this PC") |
 | `ReleaseKeys { macro_id }` | `MACROS_RUN` | `Ack`, also when nothing is held | `PERMISSION_DENIED` |
 | `MediaControl { action, ... }` | `INPUT_CONTROL` | `Ack` after the backend call | `PERMISSION_DENIED`; `INVALID_ARGUMENT` (false, "Invalid media control.") for an unspecified action, a missing repeat mode or player id, or a non-finite volume; `INVALID_ARGUMENT` (false, "This media action is not supported on this PC.") when the backend cannot do the action; `NOT_FOUND` (false, "Media player not found.") for an unknown player id; `RATE_LIMITED` (true, "Too many media controls. Slow down.") above 20 controls per second on one connection; `INTERNAL` (true, "Media is not available right now.") |
@@ -314,7 +327,19 @@ Details:
 - `SystemSnapshot { timestamp_ms, hostname, os_name, uptime_secs, cpu_usage_percent,
   memory_used_bytes, memory_total_bytes, optional gpu_usage_percent, optional
   gpu_memory_used_bytes, optional gpu_memory_total_bytes, net_rx_bytes_per_sec,
-  net_tx_bytes_per_sec, sensors[], disks[], wake_targets[] }`.
+  net_tx_bytes_per_sec, sensors[], disks[], wake_targets[], optional PowerReadings power }`.
+- The host samples only while at least one connection watches this stream. The first snapshot after a pause
+  covers the time since the watch began, and nothing older is sent. Disks, wake targets, the host name and the
+  OS name are read again at most every 30 seconds.
+- `PowerReadings { optional processor_watts, optional graphics_watts, graphics_asleep, optional battery }`.
+  `processor_watts` is the whole processor chip, with graphics built into it; `graphics_watts` is a graphics card of its
+  own. While `graphics_asleep` is true the card was not asked, so that it is not woken; the load is then 0 and there is no
+  graphics memory, temperature or watts. A number the PC cannot give is missing, never 0.
+- `BatteryReading { percent, BatteryState state, optional watts, optional seconds_left, optional health_percent }` is there
+  only on a PC with a battery of its own. The battery of a mouse, a headset or a UPS does not count. `watts` is what goes
+  into or out of the battery, always positive; `seconds_left` is there only while it discharges; `health_percent` is what
+  it holds now against when it was new. `BatteryState` is `CHARGING`, `DISCHARGING`, `FULL` or `IDLE`. Today only a
+  Linux host sends `power`.
 - Wake-on-LAN has no request in this protocol. A native client may send the magic packet itself, as a UDP
   broadcast to port 9 at each stored target, and the host cannot acknowledge it. The browser client cannot
   send UDP broadcasts, so it has no Wake button.
@@ -433,8 +458,12 @@ Details:
 - Added in version 1 as an additive change. An older device ignores the fields and shows these buttons as ordinary
   ones; a `RunMacro` for them is refused with `INVALID_ARGUMENT`.
 - `Macro.control` (field 15) says what a button is: `CONTROL_BUTTON`, `CONTROL_WHEEL`, `CONTROL_SLIDER` or
-  `CONTROL_ONE_OF_A_FEW`. `Macro.blind` (16) marks a wheel without a number: it presses keys. `Macro.choices` (17) are
-  the parts of one of a few: `Choice { id, label, icon }`, where `id` is the place in the button's list, from 1.
+  `CONTROL_ONE_OF_A_FEW`, `CONTROL_MUSIC` (4, the Music tile: cover, title, artist and the music bar's buttons),
+  `CONTROL_LIMITS` (5, the AI limits tile: it only shows) or `CONTROL_TIMER` (6, the timer tile: set, stopped and rung
+  by the PC; a `RunMacro` for it is refused). `Macro.blind` (16) marks a wheel without a number: it presses keys.
+  `Macro.choices` (17) are the parts of one of a few: `Choice { id, label, icon }`, where `id` is the place in the button's list, from 1.
+  `Macro.limits_of` (23) names the provider an AI limits tile shows (`claude`, `opencode` or `antigravity`); empty for the
+  other buttons. Both tiles are never run: a `RunMacro` for them is refused with `INVALID_ARGUMENT`.
 - `MacroState` of a level: `ON` with `value` (field 6, 0 to 1) when it works, `OFF` without `value` when there is
   nothing to turn (the program is not playing), `UNKNOWN` without `value` when it cannot be read. A blind wheel is `ON`
   without `value`. For one of a few: `ON` with `chosen` (field 7), or without it when something else is in use; `gone`
@@ -452,16 +481,25 @@ Details:
 - In `macros.toml`: `kind = "level"` with `[macros.level]` (`of`: `pc`, `program`, `mic`, `light` or `keys`; `how`:
   `wheel` or `slider`; `command` and `args` for a program; `right` and `left` for keys), and `kind = "few"` with
   `[macros.few]` (`outputs`: two to four of `name`, optional `port`, `label`, optional `icon`). Neither takes `confirm`.
+  `kind = "music"` (the Music tile, 4x2) and `kind = "limits"` with `limits = "claude"` (the AI limits tile, 2x1; the
+  providers are `claude`, `opencode` and `antigravity`) take only a label, group, colour, place and no command, keys or press.
+  `kind = "timer"` (the timer tile, 1x1) takes only a label, description, group, colour and place: no command, icon,
+  confirm, keys or press. Its countdown is the PC's own, not the file's.
 
-#### Places in a deck's grid
+#### Tiles: places and sizes in a deck
 
 - Added in version 1 as an additive change. An older device ignores the fields and fills the page in order.
-- `Macro.phone_place` (field 18) and `Macro.tablet_place` (field 19) are a `GridPlace { row, column }`, counted from 0:
-  where the button stands in a phone's grid of 3 columns and in a tablet's of 4. They are set only for a deck that was
-  arranged by hand in that grid, and then for every button of it. A wheel and a slider take two places from there to the
-  right, one of a few one for each of its choices. The host has settled every overlap; nothing leaves the row.
-- In `macros.toml`: `[macros.place]` with the optional `phone = [row, column]` and `tablet = [row, column]`, rows 0 to 99.
-  What overlaps or does not fit goes to the next free place; the file stays valid.
+- A deck is a grid of square tiles, 4 in a row on every device. `Macro.place` (field 20) is a `GridPlace { row, column }`,
+  counted from 0; `Macro.wide` (21) and `Macro.high` (22) say how many tiles the button takes from there to the right and
+  down. The host sends all three for every button of every deck, arranged by hand or not. It has settled every overlap;
+  nothing leaves the row. A device shows them as they are, with the gaps.
+- Sizes, wide by high: a button that is pressed 1x1, 2x1 or 2x2; a wheel or slider 2x1; one of a few as wide as it has
+  choices, at most 4; the Music tile 4x2; the AI limits tile 2x1.
+- `Macro.tablet_place` (19) carries the same place, for a page that is still open from before. `Macro.phone_place` (18)
+  is not sent any more.
+- In `macros.toml`: `[macros.place]` with the optional `at = [row, column]` (rows 0 to 99) and `size = [wide, high]`.
+  What overlaps or does not fit goes to the next free place; the file stays valid. The older `phone = [row, column]`
+  and `tablet = [row, column]` are still read: in a deck without a single `at` the tablet's places count, else the phone's.
 
 #### Chats stream (`STREAM_CHATS`)
 
@@ -478,6 +516,53 @@ Details:
 - The host reads Claude Code (`claude agents --json`), OpenCode (its session table, opened read-only, and
   `opencode api permission.request.list` while its service runs already) and Antigravity (its summary table, opened
   read-only) every two seconds, and only while a device watches the stream.
+
+#### Timers stream (`STREAM_TIMERS`)
+
+- Added in version 1 as an additive change: `STREAM_TIMERS` (7), `Event.timer_list` (7), `Request.set_timer` (25) and
+  `Request.stop_timer` (26). A PC that predates it answers the `Watch` with an error. It needs `SCOPE_MACROS_READ`; the
+  two requests need `SCOPE_MACROS_RUN`.
+- `TimerList { timers[] }`, one `Timer { macro_id, name, state, length_ms, left_ms }` for each timer tile that has been
+  set since the PC started. `state` is `TIMER_STATE_RESTING` (1), `TIMER_STATE_RUNNING` (2) or `TIMER_STATE_UP` (3).
+  `length_ms` is the length it was set to; `left_ms` is the time to its end, counted when the list was sent, and zero
+  unless it runs. The list is sent when watched and at each change, never each second.
+- The countdown is the PC's: it goes on when every device has left, and it ends with DrawerDeck. A timer that is up
+  stays up until a `StopTimer`, a new `SetTimer` or the tile's removal. On the PC it is told as the system's message
+  ("Tea: time is up", or "Time is up" without a name) and rings three short tones, a pause, at most 30 seconds; a stop
+  ends the ringing at once, and so does the removal of the tile.
+- `SetTimer` starts the timer of a timer tile (`kind = "timer"`) for `length_ms`, from 1000 to 86400000. The PC cleans
+  the name: control characters are removed and it is cut to 40 characters. A timer that runs or is up starts again.
+  `StopTimer` rests it and keeps its name and length for the next start. A timer whose tile is removed ends.
+- The name is typed text: it is never written to a log. The PC shows it only in the system's message when the timer
+  is up, and a dev host shows no message and makes no sound.
+
+#### Alerts stream (`STREAM_ALERTS`)
+
+- Added in version 1 as an additive change: `STREAM_ALERTS` (8), `Event.alert_list` (8) and `Request.clear_alerts` (27).
+  A PC that predates it answers the `Watch` with an error. The stream needs no scope: each device gets what its rights
+  allow, and what the connections' device lists give it: a device with neither right and in no list gets an empty list.
+- `AlertList { alerts[] }`, `Alert { id, source, what, name, needs_you, since_ms }`. `source` is who says it: the chat's
+  program (`Claude Code`, `OpenCode`, `Antigravity`), `Button`, `Script` (the person's own `drawerdeck alert`), or
+  `GitHub`. `what` is the matter as a word for the page to write: `waits` (the chat asks, or reviews wait; `needs_you` is
+  true), `failed` (a chat or a button failed, or a pull request's checks failed), `done`, `says` (the words of a script),
+  or `mentioned` (somebody mentioned the person on GitHub); all but `waits` have `needs_you` false. `name` is the chat's
+  title, the button's name, the script's words, the project of a GitHub matter, or a count of reviews with their project
+  (`2 reviews in acme/site`), and may be empty. Nothing else of a chat or of a run leaves the PC: no output, command, path or error text.
+- A chat alert needs `SCOPE_CHATS_READ`, a button alert `SCOPE_MACROS_READ`. The chats are read only while a device with
+  the chats right watches the alerts, so with the AI chats switch off nothing is read for the alerts.
+- A GitHub alert needs no scope either: the GitHub connection is on and the device is in its list. Its matters are the
+  reviews asked for (one alert, `waits`), a failed build of the person's own open pull request (one for each), and each
+  unread mention. The first look after switching on raises at most five; a matter that is gone is settled.
+- A script's alert needs no scope. It goes to the devices in the list of its connection, while the connection is on; a
+  device added later is in no list, and a removed device leaves every list. A change of a list is sent to an open watch
+  at once. The words come to the PC over the session bus, not over this protocol (`docs/security.md`, "Alerts").
+- The list is at most 30. What waits comes first; the others follow, the newest first inside each group. An alert that
+  waits goes when the chat stops asking; the others go when a tap takes them (`ClearAlerts`), or after a day. Quitting the
+  PC clears them all. A list is sent when what the device sees changes.
+- A chat is `done` only after it worked for at least 30 seconds. A script or command button raises `failed` when its run
+  failed or timed out, and not when a person stopped it; a later run that succeeds takes the alert away.
+- A script's `says` alert stays until a tap takes it or after a day, as the others do. At most 120 characters are kept,
+  and at most 20 script alerts are taken in a minute; a refused one is never sent to a device.
 
 #### Config stream (`STREAM_CONFIG`)
 
@@ -577,7 +662,9 @@ request bodies, the artwork response, `Macro.icon_hash`, `GetMacroIcon` and `Mac
 `STREAM_CONFIG`, the `HostConfig` event and the `PageConfig` and `HostConfig` messages follow the same
 rule. `SCOPE_SYSTEM_POWER`, `PowerAction`, `SystemPowerRequest`, `SystemPowerResult`,
 `Request.system_power` (field 18) and `Response.system_power_result` (field 15) follow the same
-rule as well. `WakeTarget` and `SystemSnapshot.wake_targets` (field 15) are additive too.
+rule as well. `WakeTarget` and `SystemSnapshot.wake_targets` (field 15) are additive too, and so are
+`PowerReadings`, `BatteryReading`, `BatteryState` and `SystemSnapshot.power` (field 16).
+`DesktopAction` with `DesktopActionKind`, and `InputEvent.desktop_action` (field 6), are additions too.
 No field number or enum value was reused or renumbered. A phone that does not know these
 messages ignores them. An older host answers a `Watch` for `STREAM_MEDIA` with
 `INVALID_ARGUMENT` (Invalid stream) and an unknown request body with `INVALID_ARGUMENT`
@@ -594,12 +681,13 @@ events and backend errors are dropped silently (never echoed or logged with cont
 | `PointerMove { dx, dy }` | Relative pointer pixels (sint32). A move of 0,0 moves nothing: the page sends one every second while it holds a button. The host releases a connection's held buttons when it ends, or after 5 seconds with no message from it; a button another connection holds stays down. |
 | `PointerButton { button, pressed }` | `LEFT`, `RIGHT`, or `MIDDLE`; `UNSPECIFIED` invalid. |
 | `PointerScroll { dx, dy }` | Wheel notches; positive `dy` scrolls down, positive `dx` scrolls right. Windows sends `-120 * dy` via `MOUSEEVENTF_WHEEL` and `+120 * dx` via `MOUSEEVENTF_HWHEEL`. |
-| `KeyChord { modifiers, key }` | Modifiers `CTRL`, `ALT`, `SHIFT`, `META` (no `UNSPECIFIED`). `key` is lowercase: `a`..`z`, `0`..`9`, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, `up`, `down`, `left`, `right`, `space`, `f1`..`f12`, or media keys `volume_up`, `volume_down`, `mute`, `play_pause`, `next_track`, `prev_track`, `stop_media`, or `print_screen` (the key labelled Print). Unknown names invalid. |
+| `KeyChord { modifiers, key }` | Modifiers `CTRL`, `ALT`, `SHIFT`, `META` (no `UNSPECIFIED`). `key` is lowercase: `a`..`z`, `0`..`9`, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `insert`, `home`, `end`, `page_up`, `page_down`, `up`, `down`, `left`, `right`, `space`, `f1`..`f12`, or media keys `volume_up`, `volume_down`, `mute`, `play_pause`, `next_track`, `prev_track`, `stop_media`, or `print_screen` (the key labelled Print), or the numpad names `kp0`..`kp9`, `kp_dot`, `kp_divide`, `kp_multiply`, `kp_minus`, `kp_plus`, `kp_enter`. Unknown names invalid. On Linux a digit or `kp_dot` is the numpad key while Num Lock is on (read from the keyboard LEDs at a press, at most once a second) and the number above the letters otherwise, also when Num Lock cannot be read; the other numpad names are always the numpad's own keys. On Windows the digits and `kp_dot` are the numpad's own keys (`VK_NUMPAD0`..`VK_NUMPAD9`, `VK_DECIMAL`), which type the same whatever Num Lock says. |
 | `TextInput { text }` | UTF-8 text of 1..=4096 bytes; empty or oversized rejected. Windows sends UTF-16 code units with `KEYEVENTF_UNICODE`. |
+| `DesktopAction { action }` | `action` is a `DesktopActionKind`: `ALL_WINDOWS` (`DESKTOP_ACTION_KIND_ALL_WINDOWS`), `SHOW_DESKTOP`, `NEXT_DESKTOP`, `PREVIOUS_DESKTOP` or `SWITCH_PROGRAMS`. `UNSPECIFIED` and unknown numbers are invalid. The PC does what its desktop calls the action: on KDE it runs the PC's own shortcut of that name (`Overview`, `Show Desktop`, `Switch to Next Desktop`, `Switch to Previous Desktop`, `Walk Through Windows`) through the shortcut service `org.kde.kglobalaccel` on the session bus, looked up once; when that service is not on the bus, or on other desktops, it presses keys: Windows Win+Tab, Win+D, Ctrl+Win+arrow and Alt+Tab; elsewhere the Super key alone, Super+D, Ctrl+Alt+arrow and Alt+Tab. A shortcut call that does not answer within one second is not repeated with keys. |
 
-The media key names were added to wire version 1 without a version bump; the proto is unchanged. A host built before them rejects these names as invalid input. Input is fire-and-forget, so the phone shows nothing when that happens.
+The media key names and the numpad names were added to wire version 1 without a version bump; the proto is unchanged for them. A host built before them rejects these names as invalid input. Input is fire-and-forget, so the phone shows nothing when that happens.
 
-`InputController` validates and dispatches to an `InputSink`. `--dev` uses `MockInputSink`
-(records calls for tests); non-Windows production builds use `UnsupportedInputSink`; Windows
+`InputController` validates and dispatches to an `InputSink`, and the desktop actions to a `Desktop`. `--dev` uses `MockInputSink`
+(records calls for tests) and `PretendDesktop` (counts the actions, presses nothing); non-Windows production builds use `UnsupportedInputSink`; Windows
 uses `WindowsInputSink` (`SendInput`). Input injection cannot target the Windows secure
 desktop, UAC prompts, or elevated windows (UIPI).

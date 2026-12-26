@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::icons::sniff_icon_mime;
-use super::places::{self, Grid, Place, Placed};
+use super::places::{self, Place, Placed};
 use super::registry::MAX_LABEL_CHARS;
 use super::service::referenced_icons;
+use super::tiles::{self, Size};
 use super::{MacroDefinition, MacroError, MacroRegistry, MacroService};
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -17,6 +18,7 @@ const TEMP_SUFFIX: &str = ".tmp";
 const COPY_SUFFIX: &str = " copy";
 const MAX_SLUG_CHARS: usize = 50;
 const SAVE_FAILED: &str = "couldn't save the macros file";
+const TILES_COPY: &str = "macros-before-tiles.toml";
 const ICONS_UNAVAILABLE: &str = "site icons are not available on this PC";
 
 /// Reads and changes the macro catalog stored in one `macros.toml` file.
@@ -155,15 +157,43 @@ impl MacroStore {
         self.commit(ordered)
     }
 
-    /// Writes where buttons stand in one grid, in one write. An id that is not
-    /// there is refused, and nothing is written.
-    pub fn place(&self, grid: Grid, moved: &[(String, Place)]) -> Result<(), MacroError> {
+    /// Writes where buttons stand in the tile arrangement, in one write: `at`,
+    /// and `size` only when it is not the button's normal one. An id that is not
+    /// there, or a size the button does not have, is refused and nothing is written.
+    /// The first change that adds tiles to a file without them keeps that file, once,
+    /// beside it (`macros-before-tiles.toml`).
+    pub fn set_tiles(&self, moved: &[(String, Place, Size)]) -> Result<(), MacroError> {
         let _guard = self.lock_writes();
-        let mut definitions = self.service.definitions();
-        for (id, at) in moved {
-            let index = position_of(&definitions, id)?;
-            definitions[index].place.set(grid, Some(*at));
+        if moved.is_empty() {
+            return Ok(());
         }
+        let mut definitions = self.service.definitions();
+        let mut decks: Vec<String> = Vec::new();
+        for (id, at, size) in moved {
+            let index = position_of(&definitions, id)?;
+            let sizes = tiles::sizes_for(&definitions[index]);
+            if !sizes.contains(size) {
+                return Err(MacroError::InvalidConfig(format!(
+                    "{id} cannot be {} by {}",
+                    size.wide, size.high
+                )));
+            }
+            if !decks.contains(&definitions[index].group) {
+                decks.push(definitions[index].group.clone());
+            }
+            let placed = &mut definitions[index].place;
+            placed.at = Some(*at);
+            placed.size = (*size != sizes[0]).then_some(*size);
+        }
+        // The old places of every button of those decks go in the same write: the
+        // tiles are what the file holds from now on (the kept copy has the old ones).
+        for definition in &mut definitions {
+            if decks.contains(&definition.group) {
+                definition.place.phone = None;
+                definition.place.tablet = None;
+            }
+        }
+        keep_before_tiles(&self.path)?;
         self.commit(definitions)
     }
 
@@ -194,8 +224,11 @@ impl MacroStore {
         let mut definitions = self.service.definitions();
         let index = position_of(&definitions, id)?;
         let mut copy = definitions[index].clone();
-        // A copy takes the first free place, not the one of what it copies.
-        copy.place = Placed::default();
+        // A copy takes the first free place, not the one of what it copies; its size stays.
+        copy.place = Placed {
+            size: copy.place.size,
+            ..Placed::default()
+        };
         copy.label = copy_label(&copy.label);
         copy.id = Self::new_id(&copy.label);
         let new_id = copy.id.clone();
@@ -336,6 +369,52 @@ fn write_atomic_io(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })();
     if written.is_err() {
         let _ = fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Before the first write that puts tiles into a file that has none, keeps the
+/// file as it is, once, beside it. An existing copy is never written over.
+fn keep_before_tiles(path: &Path) -> Result<(), MacroError> {
+    let copy = path.with_file_name(TILES_COPY);
+    if copy.exists() {
+        return Ok(());
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(MacroError::InvalidConfig(SAVE_FAILED.to_string())),
+    };
+    let has_tiles = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| MacroRegistry::from_toml(text).ok())
+        .is_some_and(|registry| {
+            registry
+                .macros()
+                .iter()
+                .any(|d| d.place.at.is_some() || d.place.size.is_some())
+        });
+    if has_tiles {
+        return Ok(());
+    }
+    write_new_copy(&copy, &bytes).map_err(|_| MacroError::InvalidConfig(SAVE_FAILED.to_string()))
+}
+
+/// Writes a file that must not exist yet, owner-only on Unix. A link or a file
+/// already there is an error and is left as it is.
+fn write_new_copy(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if written.is_err() {
+        let _ = fs::remove_file(path);
     }
     written
 }

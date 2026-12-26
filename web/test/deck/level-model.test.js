@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  levelKind, isBlind, spanOf, readOf, shownValue, failWord, percentText, createSetSender, createTurnSender, stepCounter, createLevelView,
+  levelKind, isBlind, readOf, shownValue, failWord, percentText, createSetSender, createTurnSender, stepCounter, createLevelView,
 } from '../../public/js/deck/level-model.js';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -22,18 +22,6 @@ test('levelKind: the PC names the control by its enum name or its number; a butt
   assert.equal(isBlind({ control: 'CONTROL_WHEEL', blind: true }), true);
   assert.equal(isBlind({ control: 'CONTROL_WHEEL', blind: false }), false);
   assert.equal(isBlind({ control: 'CONTROL_SLIDER', blind: true }), false, 'only a wheel of keys has no number');
-});
-
-test('spanOf: a wheel and a slider take two places, one of a few as many as it has parts, up to the row', () => {
-  assert.equal(spanOf('wheel', { parts: 0, cols: 3 }), 2, 'the phone: two places of three');
-  assert.equal(spanOf('wheel', { parts: 0, cols: 2 }), 2);
-  assert.equal(spanOf('wheel', { parts: 0, cols: 4 }), 2, 'a row of four: two wheels stand side by side');
-  assert.equal(spanOf('wheel', { parts: 0, cols: 5 }), 2, 'on its side, and on a wide tablet alike: two places');
-  assert.equal(spanOf('slider', { parts: 0, cols: 3 }), 2);
-  assert.equal(spanOf('slider', { parts: 0, cols: 1 }), 1, 'never wider than the row');
-  assert.equal(spanOf('one', { parts: 3, cols: 3 }), 3);
-  assert.equal(spanOf('one', { parts: 2, cols: 4 }), 2);
-  assert.equal(spanOf('one', { parts: 4, cols: 3 }), 3, 'four parts in a row of three take the row');
 });
 
 test('readOf a wheel or slider: a number only when the PC has one; "Not playing" when off, "Not here" when unknown, nothing else', () => {

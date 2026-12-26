@@ -3,6 +3,7 @@
 //! (`keyboard.rs`).
 
 use deck_host::macros::places::Place;
+use deck_host::macros::tiles::Size;
 use eframe::egui::{Key, Modifiers};
 
 use super::places::Cells;
@@ -134,13 +135,15 @@ fn go(place: Place, board: &Board, cells: &Cells) -> Act {
     }
 }
 
-/// An arrow goes to the neighbour in its direction, free places too.
+/// An arrow goes to the neighbour in its direction, free places too. From and to
+/// a button that is two tiles high, down goes past all of it.
 fn arrow(spot: Spot, way: (i32, i32), board: &Board, cells: &Cells) -> Act {
     let (rows, across) = way;
-    let (at, span) = match spot {
-        Spot::Cell(i) if i < cells.places.len() => (cells.places[i], cells.spans[i]),
-        Spot::Cell(_) => (cells.add, 1),
-        Spot::Free(place) => (place, 1),
+    let one = Size::new(1, 1);
+    let (at, size) = match spot {
+        Spot::Cell(i) if i < cells.places.len() => (cells.places[i], cells.sizes[i]),
+        Spot::Cell(_) => (cells.add, one),
+        Spot::Free(place) => (place, one),
         Spot::Tab => {
             return match across {
                 -1 if board.open > 0 => Act::Deck(board.open - 1),
@@ -183,11 +186,13 @@ fn arrow(spot: Spot, way: (i32, i32), board: &Board, cells: &Cells) -> Act {
     match way {
         (0, -1) if at.column == 0 => Act::Menu,
         (0, -1) => go(Place::new(at.row, at.column - 1), board, cells),
-        (0, _) if at.column as usize + span >= cells.columns => Act::Nothing,
-        (0, _) => go(Place::new(at.row, at.column + span as u32), board, cells),
+        (0, _) if at.column + size.wide >= cells.columns as u32 => Act::Nothing,
+        (0, _) => go(Place::new(at.row, at.column + size.wide), board, cells),
         (-1, _) if at.row > 0 => go(Place::new(at.row - 1, at.column), board, cells),
         (-1, _) if board.decks > 0 => Act::Deck(board.open),
-        (1, _) if at.row + 1 < cells.rows => go(Place::new(at.row + 1, at.column), board, cells),
+        (1, _) if at.row + size.high < cells.rows => {
+            go(Place::new(at.row + size.high, at.column), board, cells)
+        }
         (1, _) if board.undo => Act::Undo,
         _ => Act::Nothing,
     }

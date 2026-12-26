@@ -18,6 +18,7 @@ use super::press;
 use super::reach;
 use super::sheet::Step;
 use super::{Made, Page, Way};
+use crate::buttons::choices::Choice;
 use crate::buttons::controls::Shown;
 use crate::buttons::edit_parts::place;
 use crate::buttons::programs::Programs;
@@ -26,6 +27,7 @@ use crate::look::fonts;
 use crate::look::key::{self, Button, Width};
 use crate::macros::colour::SWATCHES;
 use deck_host::macros::level::LevelOf;
+use deck_host::macros::registry::MacroKind;
 
 pub const TITLE: &str = "This is your button";
 /// The title of "Choose a picture", the page that the last page opens.
@@ -55,6 +57,10 @@ const NOTE_LEFT: f32 = 132.0;
 /// level, that a turn on the page is real, or when its program plays nothing,
 /// when it starts to work. For "Two buttons" it says that the second one comes beside it.
 fn line(made: &Made, also: Option<&Made>, says: Option<Shown>) -> String {
+    // A Music tile has nothing to fill in: it is ready as it is.
+    if made.choice == Choice::Music {
+        return "It is ready. Just add it.".to_string();
+    }
     if let Some(second) = also {
         return format!(
             "It is ready. \"{}\" is added right beside it.",
@@ -84,10 +90,22 @@ fn line(made: &Made, also: Option<&Made>, says: Option<Shown>) -> String {
 
 /// The title of the page: "This is your button", or "This is your wheel" or slider.
 fn title(made: &Made) -> &'static str {
+    if is_tile(made) {
+        return "This is your tile";
+    }
     match made.form.level.as_ref() {
         Some(level) => level::last_title(level.how),
         None => TITLE,
     }
+}
+
+/// Whether the made button is a tile that only shows (Music, AI limits): no picture,
+/// no colour and no question.
+fn is_tile(made: &Made) -> bool {
+    matches!(
+        made.form.kind,
+        MacroKind::Music | MacroKind::Limits | MacroKind::Timer
+    )
 }
 
 /// Shows the page: the title and its line above `ask`'s fields, which scroll
@@ -144,9 +162,16 @@ pub fn show(ui: &mut Ui, ask: Rect, foot: Rect, way: &mut Way, programs: &mut Pr
     // Enter in the name field adds the button. The field takes the key itself, so it is read before the field is drawn.
     let enter = ui.memory(|memory| memory.has_focus(look_parts::name_id()))
         && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let tile = is_tile(&made);
     scrolled(ui, list, |ui| {
-        label(ui, "Name", true);
-        name(ui, way);
+        // A Music tile has no fields; an AI limits tile has its name only.
+        if made.choice != Choice::Music {
+            label(ui, "Name", true);
+            name(ui, way);
+        }
+        if tile {
+            return Step::Stay;
+        }
         label(ui, "Picture", false);
         if picture_row(ui, way) {
             step = Step::Forward(Page::Pictures);

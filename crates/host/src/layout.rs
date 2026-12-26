@@ -192,7 +192,7 @@ fn load_config(path: &Path) -> HostConfig {
 
 /// Writes `text` to a temp file beside `path` and renames it over `path`. Unix
 /// files are owner-only.
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {

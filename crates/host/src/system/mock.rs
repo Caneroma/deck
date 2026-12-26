@@ -1,7 +1,10 @@
 //! Deterministic system telemetry source for `--dev` and tests.
 
 use async_trait::async_trait;
-use deck_protocol::{DiskUsage, HardwareSensor, SensorKind, SystemSnapshot, WakeTarget};
+use deck_protocol::{
+    BatteryReading, BatteryState, DiskUsage, HardwareSensor, PowerReadings, SensorKind,
+    SystemSnapshot, WakeTarget,
+};
 
 use super::{SystemError, SystemSource, now_ms};
 
@@ -81,6 +84,19 @@ impl SystemSource for MockSystemSource {
                 mac: "02:00:00:00:00:01".into(),
                 broadcast: "192.168.1.255".into(),
             }],
+            // A laptop on battery, with steady made-up numbers.
+            power: Some(PowerReadings {
+                processor_watts: Some(14.0),
+                graphics_watts: None,
+                graphics_asleep: false,
+                battery: Some(BatteryReading {
+                    percent: 62.0,
+                    state: BatteryState::Discharging as i32,
+                    watts: Some(18.0),
+                    seconds_left: Some(4_800),
+                    health_percent: Some(88.0),
+                }),
+            }),
         })
     }
 }

@@ -2,7 +2,8 @@
 //! through the host's `MacroStore`, which validates the whole set, writes the
 //! file and tells the phones. Errors come back as plain sentences.
 
-use deck_host::macros::places::{Grid, Place};
+use deck_host::macros::places::Place;
+use deck_host::macros::tiles::Size;
 use deck_host::macros::{MacroDefinition, MacroStore};
 
 use super::edit_model::group_of_page;
@@ -37,20 +38,21 @@ pub fn write_page_order(
     store.reorder(&ordered).map_err(describe)
 }
 
-/// Writes where the buttons `items` stand in `grid`, `places` in their order:
-/// all of them in one write, so that the deck stays as it looks.
+/// Writes where the buttons `items` stand in the deck, `places` in their order,
+/// each with its `sizes`: all of them in one write, so that the deck stays as it looks.
 pub fn write_places(
     store: &MacroStore,
-    grid: Grid,
     items: &[Item],
+    sizes: &[Size],
     places: &[Place],
 ) -> Result<(), String> {
-    let moved: Vec<(String, Place)> = items
+    let moved: Vec<(String, Place, Size)> = items
         .iter()
+        .zip(sizes)
         .zip(places)
-        .map(|(Item::Stored(id), place)| (id.clone(), *place))
+        .map(|((Item::Stored(id), size), place)| (id.clone(), *place, *size))
         .collect();
-    store.place(grid, &moved).map_err(describe)
+    store.set_tiles(&moved).map_err(describe)
 }
 
 /// Deletes the stored button `id` and returns it with its place, for Undo.

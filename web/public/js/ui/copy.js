@@ -11,6 +11,7 @@ export const copy = Object.freeze({
     unnamedPc: 'Your PC',
     connected: 'Connected',
     looking: 'Looking for your PC',
+    disconnected: 'Disconnected',
   }),
   banner: Object.freeze({
     reconnecting: 'Reconnecting to {host}',

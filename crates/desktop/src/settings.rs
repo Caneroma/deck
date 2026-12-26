@@ -15,7 +15,6 @@ use deck_host::config::HostConfig;
 
 use crate::buttons::model::EmptyDeck;
 use crate::switches::CHATS_START_ON;
-use deck_host::macros::places::Grid;
 
 pub const SETTINGS_FILE_NAME: &str = "desktop.json";
 /// Section shown when the file names none or an unknown one.
@@ -46,8 +45,6 @@ pub struct DesktopSettings {
     /// The AI chats switch: whether the phones may see the title and state of the
     /// chats. Off at first, and a file without the key is off.
     pub ai_chats: bool,
-    /// The grid that "Your Decks" arranges: the phone's or the tablet's.
-    pub deck_grid: Grid,
 }
 
 impl Default for DesktopSettings {
@@ -62,7 +59,6 @@ impl Default for DesktopSettings {
             empty_decks: Vec::new(),
             buttons_made: 0,
             ai_chats: CHATS_START_ON,
-            deck_grid: Grid::Phone,
         }
     }
 }
@@ -101,10 +97,6 @@ pub fn load(data_dir: &Path) -> DesktopSettings {
             .and_then(Value::as_u64)
             .map_or(0, |made| u32::try_from(made).unwrap_or(u32::MAX)),
         ai_chats: flag("ai_chats", defaults.ai_chats),
-        deck_grid: match value.get("deck_grid").and_then(Value::as_str) {
-            Some("tablet") => Grid::Tablet,
-            _ => Grid::Phone,
-        },
     }
 }
 
@@ -158,10 +150,6 @@ pub fn save(data_dir: &Path, settings: &DesktopSettings) -> Result<(), String> {
         "kept_running_told": settings.kept_running_told,
         "buttons_made": settings.buttons_made,
         "ai_chats": settings.ai_chats,
-        "deck_grid": match settings.deck_grid {
-            Grid::Phone => "phone",
-            Grid::Tablet => "tablet",
-        },
         "empty_decks": settings
             .empty_decks
             .iter()
@@ -244,7 +232,6 @@ mod tests {
             empty_decks: Vec::new(),
             buttons_made: 0,
             ai_chats: false,
-            deck_grid: Grid::Phone,
         };
         save(dir.path(), &settings).expect("save");
         assert_eq!(load(dir.path()), settings);
@@ -353,7 +340,6 @@ mod tests {
                 empty_decks: Vec::new(),
                 buttons_made: 0,
                 ai_chats: false,
-                deck_grid: Grid::Phone,
             }
         );
 
@@ -376,7 +362,6 @@ mod tests {
                 empty_decks: Vec::new(),
                 buttons_made: 0,
                 ai_chats: false,
-                deck_grid: Grid::Phone,
             },
         )
         .expect("first save");
@@ -392,7 +377,6 @@ mod tests {
                 empty_decks: Vec::new(),
                 buttons_made: 0,
                 ai_chats: false,
-                deck_grid: Grid::Phone,
             },
         )
         .expect("second save");
@@ -408,7 +392,6 @@ mod tests {
                 empty_decks: Vec::new(),
                 buttons_made: 0,
                 ai_chats: false,
-                deck_grid: Grid::Phone,
             }
         );
     }
@@ -499,15 +482,14 @@ mod tests {
                 }],
                 buttons_made: 4,
                 ai_chats: false,
-                deck_grid: Grid::Phone,
             }
         );
     }
 
     /// Saving a file from before the switches keeps every older key with its value; the
-    /// only new keys are the chats switch and the grid that is arranged.
+    /// only new key is the chats switch. An old "deck_grid" is ignored and not written.
     #[test]
-    fn saving_keeps_every_older_key_and_adds_only_the_two_new_ones() {
+    fn saving_keeps_every_older_key_and_adds_only_the_new_one() {
         let dir = tempfile::tempdir().expect("temp dir");
         let old = r#"{"keep_running_on_close": false, "start_at_login": true,
             "last_section": "devices", "auto_update_check": false,
@@ -525,10 +507,10 @@ mod tests {
             assert_eq!(after.get(key), Some(value), "{key} keeps its value");
         }
         assert_eq!(after.get("ai_chats"), Some(&Value::Bool(false)));
-        assert_eq!(after.get("deck_grid"), Some(&Value::from("phone")));
+        assert_eq!(after.get("deck_grid"), None);
         assert_eq!(
             after.as_object().expect("object").len(),
-            before.as_object().expect("object").len() + 2,
+            before.as_object().expect("object").len() + 1,
             "no other new key"
         );
     }

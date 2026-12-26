@@ -58,12 +58,10 @@ export function createDrawer({ dock, storage, onChange = () => {} }) {
   // how far the bar drops depends on its height: when that changes, or the bar appears, the drop is read again
   if (globalThis.ResizeObserver) new ResizeObserver(() => { measure(); paint(pos); }).observe(dock);
 
-  // the room the bar gives back when it is down: the deck's rows keep their height (client.css, --room)
   function paint(p) {
     pos = clamp(p, 0, 1);
     dock.style.setProperty('--dockh', dock.offsetHeight + 'px');
     dock.style.setProperty('--shut', pos);
-    dock.parentElement?.style.setProperty('--room', pos * span + 'px');
     dock.classList.toggle('shut', pos > 0.96);
     lip.setAttribute('aria-expanded', String(open));
   }

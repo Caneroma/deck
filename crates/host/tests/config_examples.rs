@@ -123,3 +123,33 @@ fn macros_example_loads_and_validates() {
     assert_eq!(metadata[1].label, "Echo Confirmed");
     assert!(metadata[1].confirm);
 }
+
+/// The two tiles that only show are commented out in the example, as the level and the
+/// one of a few are. Uncommented, they load and say what they are.
+#[test]
+fn macros_example_tiles_load_when_uncommented() {
+    let path = Path::new("../../examples/macros.example.toml");
+    let text = std::fs::read_to_string(path).expect("macros example reads");
+    let start = text
+        .find("# [[macros]]\n# id = \"now_playing\"")
+        .expect("the tiles are in the example");
+    let uncommented: String = text[start..]
+        .lines()
+        .map(|line| {
+            line.strip_prefix("# ")
+                .or(line.strip_prefix('#'))
+                .unwrap_or(line)
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let registry = MacroRegistry::from_toml(&uncommented).expect("the tiles load");
+    assert_eq!(registry.macros().len(), 2);
+
+    let music = registry.get("now_playing").expect("music tile");
+    assert_eq!(music.kind, MacroKind::Music);
+    assert!(music.command.is_empty());
+
+    let limits = registry.get("claude_limits").expect("limits tile");
+    assert_eq!(limits.kind, MacroKind::Limits);
+    assert_eq!(limits.limits.as_deref(), Some("claude"));
+}

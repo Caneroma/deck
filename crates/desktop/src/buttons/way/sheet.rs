@@ -16,6 +16,7 @@ use eframe::egui::{
 
 use super::hero_control;
 use super::hero_few;
+use super::limit_pick;
 use super::nav::{self, Dir};
 use super::parts;
 use super::program_pick;
@@ -27,12 +28,14 @@ use super::{
     sound, teach, what,
 };
 use crate::buttons::choices::Choice;
+use crate::buttons::deck_media;
 use crate::buttons::levels::Levels;
 use crate::buttons::overlay;
 use crate::buttons::programs::Programs;
 use crate::look::colors::{PANEL, SOFT, TEXT};
 use crate::look::{fonts, key, motion};
 use crate::macros::model::MacroForm;
+use deck_host::macros::registry::MacroKind;
 use deck_host::programs::look::Seen;
 
 /// The distance of the sheet from the page's edges.
@@ -117,6 +120,8 @@ pub enum Step {
     Path(Find, PathBuf),
     /// "Add to my deck": the made button is stored at the end of the open deck.
     Add,
+    /// "Music on your deck" when the open deck has one already: the way closes and that one is chosen.
+    Show(String),
     /// A picture is chosen on "Choose a picture" for a stored button being changed:
     /// it is stored at once, and the sheet closes.
     Picture(String),
@@ -301,6 +306,7 @@ pub fn question(way: &Way) -> String {
         Page::Use(_) => use_page::TITLE,
         Page::WheelLeft(_) => press::WHEEL_LEFT_TITLE,
         Page::VolumeOf => program_pick::VOLUME_TITLE,
+        Page::Limits => limit_pick::TITLE,
     };
     words.to_string()
 }
@@ -383,7 +389,7 @@ fn steer(ctx: &Context, field: Id, fresh: bool, keys_box: Option<Id>) -> bool {
 }
 
 /// Tab on its own goes through the stops in order, also while a box records keys.
-fn steer_tab(ctx: &Context, stops: &[nav::Stop], focus: Option<Id>) -> bool {
+pub(crate) fn steer_tab(ctx: &Context, stops: &[nav::Stop], focus: Option<Id>) -> bool {
     let to = if ctx.input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::Tab)) {
         nav::tab_to(stops, focus, true)
     } else if nav::plain_key(ctx, Key::Tab) {
@@ -448,6 +454,7 @@ fn paint(
             | Page::Pc
             | Page::ProgramOf(_)
             | Page::VolumeOf
+            | Page::Limits
             | Page::Teach
             | Page::Script
             | Page::OffScript
@@ -471,8 +478,15 @@ fn paint(
         Page::Teach => teach::show(&mut page, ask, foot, way, programs),
         Page::Script | Page::OffScript => script_page::show(&mut page, ask, foot, way),
         Page::Path(kind) => path::show(&mut page, ask, way, kind),
-        Page::Sound => sound::show(&mut page, ask, foot, way.change.as_ref()),
+        Page::Sound => sound::show(
+            &mut page,
+            ask,
+            foot,
+            way.change.as_ref(),
+            way.here.as_deref(),
+        ),
         Page::Pc => pc::show(&mut page, ask, foot, compact, way.change.as_ref()),
+        Page::Limits => limit_pick::show(&mut page, ask, foot, compact, way.change.as_ref()),
         _ => what::show(&mut page, body, way, programs, compact, enter),
     };
     if way.depth() > 1 {
@@ -547,6 +561,9 @@ fn slide(ui: &Ui, way: &Way) -> (f32, f32) {
     (from * (1.0 - eased), eased)
 }
 
+/// The height of a tile's drawing against its width: a 4 by 2 tile is 268 high for 548 wide.
+const TILE_SHAPE: f32 = 0.49;
+
 /// The left column: the button as it is made so far (a dashed place until a
 /// choice is made), its sentence, and the three dots. Returns the top of "Try it"
 /// when the page has one: it is drawn after Back, by `paint`.
@@ -569,12 +586,31 @@ fn paint_hero(
     let few = shown
         .as_ref()
         .is_some_and(|made| made.choice == Choice::Few);
+    // A Music or AI limits tile is drawn as the tile is, shorter than a key: no picture, no try.
+    let media = shown.as_ref().is_some_and(|made| {
+        matches!(
+            made.form.kind,
+            MacroKind::Music | MacroKind::Limits | MacroKind::Timer
+        )
+    });
+    // A timer tile is a square, as a key of one tile is.
+    let timer = shown
+        .as_ref()
+        .is_some_and(|made| made.form.kind == MacroKind::Timer);
     let side = if few && compact {
         FEW_SIDE_COMPACT
     } else {
         HERO_SIDE
     };
     let size = match (level, compact) {
+        _ if timer => {
+            let side = if compact { COMPACT_KEY.y } else { HERO_KEY.y };
+            vec2(side, side)
+        }
+        _ if media => {
+            let width = hero.width() - 2.0 * HERO_SIDE;
+            vec2(width, width * TILE_SHAPE)
+        }
         // A wheel or a slider is as wide as the column of the sentence.
         (true, false) => vec2(hero.width() - 2.0 * HERO_SIDE, LEVEL_HEIGHT),
         (true, true) => vec2(hero.width() - 2.0 * side, COMPACT_LEVEL_HEIGHT),
@@ -622,7 +658,15 @@ fn paint_hero(
         // The made button is drawn as it is, with its own sentence.
         Some(made) => {
             // A button that is flying has left its place: the place stays empty.
-            if !way.flying && !matches!(made.choice, Choice::Level | Choice::Few) {
+            if !way.flying && media {
+                deck_media::face_of(
+                    &painter,
+                    key,
+                    made.form.kind,
+                    made.form.limits.as_deref(),
+                    false,
+                );
+            } else if !way.flying && !matches!(made.choice, Choice::Level | Choice::Few) {
                 hero::hero_key(ui, key, made);
             }
             sentence::sentence(&made.form, made.choice, programs.list(), None)
@@ -658,7 +702,7 @@ fn paint_hero(
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words.clone()));
     paint_dots(&painter, hero, way.step());
     // A level has no "Try it": its control on this page turns the PC at once.
-    (way.made.is_some() && !level && way.page() == &Page::Last)
+    (way.made.is_some() && !level && !media && way.page() == &Page::Last)
         .then_some(say_top + lines as f32 * SAY_LINE + TRY_GAP)
 }
 

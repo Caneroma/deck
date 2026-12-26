@@ -27,6 +27,7 @@ JavaScript modules, WebSocket and Web Crypto, which every current browser has.
   the PC.
 - **Full screen** is not offered where the browser does not have it, for example on an iPhone.
 - **Vibration** works where the browser has it: on Android, not on an iPhone or iPad.
+- **Keep awake** works where the browser can keep the screen on. An iPhone wants one touch after the page was opened.
 
 ## AI limits and AI chats
 

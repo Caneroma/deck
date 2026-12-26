@@ -7,6 +7,55 @@ a tag into the GitHub release notes, so each release heading must read `## [X.Y.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+This is an alpha: things still change from one version to the next.
+
+### Added
+
+- The PC page shows how many watts the processor and the graphics card use, and on a laptop the battery: how full it is,
+  how long it lasts, what the whole laptop uses, and how much it still holds compared with a new one. Linux only for now.
+- Keep awake, in the Settings of the phone: the screen stays on while DrawerDeck is open and the PC is connected.
+- The time stands at the top of every page of the phone and tablet.
+- Calm clock: after 5 minutes without a touch the page turns black with a dim clock, the song that plays and a word when an
+  AI chat waits for an answer. From 22:00 to 7:00 it shows only the time, very dark. The first touch only wakes the page. It
+  can be switched off in Settings.
+- AI limits look ahead: "Enough until it resets", or about when a limit runs out.
+- Music on a deck: a tile four wide and two high with the cover, the buttons and the position. The music bar is hidden on a
+  deck that has it.
+- AI limits on a deck: a tile two wide with how much of the limit of Claude, OpenCode Go or Antigravity is used.
+- After an update of the PC an open page loads itself again at a quiet moment.
+- Linux: the menu of the icon beside the clock lists the connected devices, each with Disconnect.
+- Numpad, beside Touchpad and Keyboard: the keys of a real number pad, large, with repeat and a short vibration, also over
+  the whole screen. A number is always a number, whatever Num Lock says.
+- Timer on a deck: a tile with a name and a time that runs and rings on the PC, the same on every device, also on the calm
+  clock. While it rings, its tile flashes and says "Tap to stop", and the same stands first in the row at the top of every
+  deck. The PC's message says how to stop it too.
+- Alerts: an AI chat that waits for an answer, is done or has failed, and a script button that failed. They stand in the row at
+  the top of the phone, at the right on a tablet, and on the calm clock. A device gets only what it may see anyway.
+- The row at the top of the phone is swiped sideways, and Edit at its end chooses what stands there and in which order.
+- The right side of the tablet's Deck is your own: every section can be switched off and moved.
+- Shortcuts: a list of all keys and gestures, in the side menu, with ? or F1.
+- Three fingers on the touchpad: all windows, the desktop, the desktop before or after, a middle click. Each can be changed in
+  the phone's Settings.
+
+### Changed
+
+- Decks are made of square tiles, four in a row, and look the same on the PC, a tablet and a phone: what you arrange on the
+  PC is what every device shows. The switch "Phone | Tablet" is gone. Places of 0.2.0 are taken over, the tablet's first.
+- A button can be two tiles wide, or two by two.
+- `macros.toml` has `at` and `size` in `[macros.place]`. Before the first change the old file is kept as
+  `macros-before-tiles.toml`; version 0.2.0 does not read the new form.
+- The PC is read only while a phone or tablet looks at the readings. Disk space and names are read every 30 seconds.
+
+### Fixed
+
+- Linux: a laptop's NVIDIA graphics card can sleep while DrawerDeck runs, also with a phone connected.
+- iPhone: opened from the Home Screen, the page fills the whole screen, and there is less empty room under the tabs.
+- The calm clock keeps a long song title on one line.
+- iPhone: "Keep awake" asks for the screen during a touch, as iOS wants it. After the page was opened it takes one touch.
+- Windows: a web app such as YouTube has its name on the Music page, not a row of letters.
+
 ## [0.2.0] - 2026-12-25
 
 This is an alpha: things still change from one version to the next.

@@ -5,6 +5,7 @@
 //! unlike XTest which is limited to X11 clients. No root is required when the user
 //! has write access to `/dev/uinput` (for example via a udev ACL or the `input` group).
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ use deck_protocol::{Modifier, MouseButton};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode};
 
+use super::numlock::{NumLock, NumLockReader};
 use super::{InputError, InputSink, validate_key, validate_text};
 
 const UINPUT_ACCESS_ERROR: &str = "Linux input requires write access to /dev/uinput (grant the user write access via a udev ACL or the input group)";
@@ -126,6 +128,51 @@ const KEYBOARD_KEYS: &[KeyCode] = &[
     KeyCode::KEY_PREVIOUSSONG,
     KeyCode::KEY_STOPCD,
     KeyCode::KEY_SYSRQ,
+    // The numpad: its own keys, which a numpad key sends while Num Lock is on.
+    KeyCode::KEY_KP0,
+    KeyCode::KEY_KP1,
+    KeyCode::KEY_KP2,
+    KeyCode::KEY_KP3,
+    KeyCode::KEY_KP4,
+    KeyCode::KEY_KP5,
+    KeyCode::KEY_KP6,
+    KeyCode::KEY_KP7,
+    KeyCode::KEY_KP8,
+    KeyCode::KEY_KP9,
+    KeyCode::KEY_KPDOT,
+    KeyCode::KEY_KPSLASH,
+    KeyCode::KEY_KPASTERISK,
+    KeyCode::KEY_KPMINUS,
+    KeyCode::KEY_KPPLUS,
+    KeyCode::KEY_KPENTER,
+];
+
+/// The numpad's digit keys, by digit.
+const NUMPAD_DIGITS: [KeyCode; 10] = [
+    KeyCode::KEY_KP0,
+    KeyCode::KEY_KP1,
+    KeyCode::KEY_KP2,
+    KeyCode::KEY_KP3,
+    KeyCode::KEY_KP4,
+    KeyCode::KEY_KP5,
+    KeyCode::KEY_KP6,
+    KeyCode::KEY_KP7,
+    KeyCode::KEY_KP8,
+    KeyCode::KEY_KP9,
+];
+
+/// The number row's digit keys, by digit.
+const DIGIT_ROW: [KeyCode; 10] = [
+    KeyCode::KEY_0,
+    KeyCode::KEY_1,
+    KeyCode::KEY_2,
+    KeyCode::KEY_3,
+    KeyCode::KEY_4,
+    KeyCode::KEY_5,
+    KeyCode::KEY_6,
+    KeyCode::KEY_7,
+    KeyCode::KEY_8,
+    KeyCode::KEY_9,
 ];
 
 /// Evdev letter codes are not contiguous in alphabetical order, so map by index.
@@ -165,6 +212,49 @@ pub struct LinuxUinputSink {
     text_tx: Mutex<Option<Sender<Vec<TextAction>>>>,
     worker: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
+    codes: KeyCodes,
+}
+
+/// Turns the names of keys into key codes. Which key a numpad key is depends on Num Lock at
+/// its press, and the release lifts the code the press went down with.
+struct KeyCodes {
+    numlock: NumLockReader,
+    down: Mutex<HashMap<String, KeyCode>>,
+}
+
+impl KeyCodes {
+    fn new(numlock: NumLockReader) -> Self {
+        Self {
+            numlock,
+            down: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The code of a key that is tapped: resolved now, not remembered.
+    fn tapped(&self, key: &str) -> Result<KeyCode, InputError> {
+        resolve_key(key, self.numlock.state())
+    }
+
+    /// The code of a key that goes down; remembered until it comes up.
+    fn pressed(&self, key: &str) -> Result<KeyCode, InputError> {
+        let code = self.tapped(key)?;
+        self.lock_down().insert(key.to_string(), code);
+        Ok(code)
+    }
+
+    /// The code of a key that comes up: the one it went down with.
+    fn released(&self, key: &str) -> Result<KeyCode, InputError> {
+        match self.lock_down().remove(key) {
+            Some(code) => Ok(code),
+            None => self.tapped(key),
+        }
+    }
+
+    fn lock_down(&self) -> std::sync::MutexGuard<'_, HashMap<String, KeyCode>> {
+        self.down
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 impl LinuxUinputSink {
@@ -193,6 +283,7 @@ impl LinuxUinputSink {
             text_tx: Mutex::new(Some(text_tx)),
             worker: Some(worker),
             stop,
+            codes: KeyCodes::new(NumLockReader::system()),
         })
     }
 }
@@ -239,7 +330,8 @@ impl InputSink for LinuxUinputSink {
     }
 
     fn key_chord(&self, modifiers: &[Modifier], key: &str) -> Result<(), InputError> {
-        let (down, up) = chord_events(modifiers, key)?;
+        let code = self.codes.tapped(key)?;
+        let (down, up) = chord_events(modifiers, code)?;
         let mut keyboard = self
             .keyboard
             .lock()
@@ -255,7 +347,12 @@ impl InputSink for LinuxUinputSink {
         key: Option<&str>,
         pressed: bool,
     ) -> Result<(), InputError> {
-        let events = key_events(modifiers, key, pressed)?;
+        let code = match (key, pressed) {
+            (None, _) => None,
+            (Some(key), true) => Some(self.codes.pressed(key)?),
+            (Some(key), false) => Some(self.codes.released(key)?),
+        };
+        let events = key_events(modifiers, code, pressed)?;
         if events.is_empty() {
             return Ok(());
         }
@@ -332,7 +429,51 @@ fn relative_event(code: RelativeAxisCode, value: i32) -> InputEvent {
     InputEvent::new(EventType::RELATIVE.0, code.0, value)
 }
 
-/// Maps a validated logical key name to its evdev key code.
+/// The key code a validated key name sends: a numpad key sends its numpad key only while
+/// Num Lock is on, and its number above the letters otherwise.
+fn key_code(key: &str, numlock: NumLock) -> Option<KeyCode> {
+    numpad_key_code(key, numlock).or_else(|| logical_key_code(key))
+}
+
+/// The numpad's key codes. A digit or the dot is the number above the letters unless Num
+/// Lock is on; `/ * - +` and Enter are always the numpad's own keys.
+fn numpad_key_code(key: &str, numlock: NumLock) -> Option<KeyCode> {
+    let on = numlock == NumLock::On;
+    let code = match key {
+        "kp_dot" if on => KeyCode::KEY_KPDOT,
+        "kp_dot" => KeyCode::KEY_DOT,
+        "kp_divide" => KeyCode::KEY_KPSLASH,
+        "kp_multiply" => KeyCode::KEY_KPASTERISK,
+        "kp_minus" => KeyCode::KEY_KPMINUS,
+        "kp_plus" => KeyCode::KEY_KPPLUS,
+        "kp_enter" => KeyCode::KEY_KPENTER,
+        other => {
+            let [byte] = other.strip_prefix("kp")?.as_bytes() else {
+                return None;
+            };
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            let digit = usize::from(byte - b'0');
+            if on {
+                NUMPAD_DIGITS[digit]
+            } else {
+                DIGIT_ROW[digit]
+            }
+        }
+    };
+    Some(code)
+}
+
+/// The key code of a key name from `KeyChord`, validated first.
+fn resolve_key(key: &str, numlock: NumLock) -> Result<KeyCode, InputError> {
+    if !validate_key(key) {
+        return Err(InputError::InvalidKey(key.to_string()));
+    }
+    key_code(key, numlock).ok_or_else(|| InputError::InvalidKey(key.to_string()))
+}
+
+/// Maps a logical key name without the numpad to its evdev key code.
 fn logical_key_code(key: &str) -> Option<KeyCode> {
     if key.len() == 1 {
         let byte = key.as_bytes()[0];
@@ -453,13 +594,13 @@ fn pointer_scroll_events(dx: i32, dy: i32) -> Vec<InputEvent> {
     events
 }
 
-/// Validates the chord, then builds the press and release batches.
+/// Builds the press and release batches of a chord.
 ///
 /// Modifiers are pressed in canonical order (Ctrl, Alt, Shift, Meta) and released
 /// in reverse order; every batch is terminated with `SYN_REPORT` by `emit`.
 fn chord_events(
     modifiers: &[Modifier],
-    key: &str,
+    key: KeyCode,
 ) -> Result<(Vec<InputEvent>, Vec<InputEvent>), InputError> {
     Ok((
         key_events(modifiers, Some(key), true)?,
@@ -471,7 +612,7 @@ fn chord_events(
 /// key, or that lift them the other way round.
 fn key_events(
     modifiers: &[Modifier],
-    key: Option<&str>,
+    key: Option<KeyCode>,
     pressed: bool,
 ) -> Result<Vec<InputEvent>, InputError> {
     let mut active = [false; 4];
@@ -501,10 +642,7 @@ fn key_events(
         }
     }
     if let Some(key) = key {
-        if !validate_key(key) {
-            return Err(InputError::InvalidKey(key.to_string()));
-        }
-        codes.push(logical_key_code(key).ok_or_else(|| InputError::InvalidKey(key.to_string()))?);
+        codes.push(key);
     }
     if !pressed {
         codes.reverse();
@@ -881,7 +1019,12 @@ mod tests {
         let codes = |events: &[InputEvent]| -> Vec<(u16, i32)> {
             events.iter().map(|e| (e.code(), e.value())).collect()
         };
-        let down = key_events(&[Modifier::Shift, Modifier::Ctrl], Some("a"), true).unwrap();
+        let down = key_events(
+            &[Modifier::Shift, Modifier::Ctrl],
+            Some(KeyCode::KEY_A),
+            true,
+        )
+        .unwrap();
         assert_eq!(
             codes(&down),
             [
@@ -948,8 +1091,11 @@ mod tests {
 
     #[test]
     fn chord_events_validate_and_order_modifiers() {
-        let (down, up) =
-            chord_events(&[Modifier::Meta, Modifier::Ctrl, Modifier::Meta], "c").unwrap();
+        let (down, up) = chord_events(
+            &[Modifier::Meta, Modifier::Ctrl, Modifier::Meta],
+            KeyCode::KEY_C,
+        )
+        .unwrap();
         let down_codes: Vec<u16> = down.iter().map(|e| e.code()).collect();
         assert_eq!(
             down_codes,
@@ -971,20 +1117,145 @@ mod tests {
         );
         assert!(up.iter().all(|e| e.value() == 0));
 
-        let (down, up) = chord_events(&[], "f12").unwrap();
+        let (down, up) = chord_events(&[], KeyCode::KEY_F12).unwrap();
         assert_eq!(down.len(), 1);
         assert_eq!(down[0].code(), KeyCode::KEY_F12.0);
         assert_eq!(up.len(), 1);
         assert_eq!(up[0].code(), KeyCode::KEY_F12.0);
 
         assert!(matches!(
-            chord_events(&[Modifier::Unspecified], "a"),
+            chord_events(&[Modifier::Unspecified], KeyCode::KEY_A),
             Err(InputError::InvalidKey(_))
         ));
-        assert!(matches!(
-            chord_events(&[Modifier::Ctrl], "F1"),
-            Err(InputError::InvalidKey(_))
-        ));
+    }
+
+    #[test]
+    fn numpad_digits_are_numpad_keys_only_while_num_lock_is_on() {
+        let digits = [
+            KeyCode::KEY_KP0,
+            KeyCode::KEY_KP1,
+            KeyCode::KEY_KP2,
+            KeyCode::KEY_KP3,
+            KeyCode::KEY_KP4,
+            KeyCode::KEY_KP5,
+            KeyCode::KEY_KP6,
+            KeyCode::KEY_KP7,
+            KeyCode::KEY_KP8,
+            KeyCode::KEY_KP9,
+        ];
+        let number_row = [
+            KeyCode::KEY_0,
+            KeyCode::KEY_1,
+            KeyCode::KEY_2,
+            KeyCode::KEY_3,
+            KeyCode::KEY_4,
+            KeyCode::KEY_5,
+            KeyCode::KEY_6,
+            KeyCode::KEY_7,
+            KeyCode::KEY_8,
+            KeyCode::KEY_9,
+        ];
+        for digit in 0..10 {
+            let name = format!("kp{digit}");
+            assert_eq!(
+                numpad_key_code(&name, NumLock::On),
+                Some(digits[digit]),
+                "{name} with Num Lock on"
+            );
+            for state in [NumLock::Off, NumLock::Unknown] {
+                assert_eq!(
+                    numpad_key_code(&name, state),
+                    Some(number_row[digit]),
+                    "{name} with {state:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_numpad_dot_follows_num_lock_and_the_other_numpad_keys_never_do() {
+        assert_eq!(
+            numpad_key_code("kp_dot", NumLock::On),
+            Some(KeyCode::KEY_KPDOT)
+        );
+        assert_eq!(
+            numpad_key_code("kp_dot", NumLock::Off),
+            Some(KeyCode::KEY_DOT)
+        );
+        assert_eq!(
+            numpad_key_code("kp_dot", NumLock::Unknown),
+            Some(KeyCode::KEY_DOT)
+        );
+        let own = [
+            ("kp_divide", KeyCode::KEY_KPSLASH),
+            ("kp_multiply", KeyCode::KEY_KPASTERISK),
+            ("kp_minus", KeyCode::KEY_KPMINUS),
+            ("kp_plus", KeyCode::KEY_KPPLUS),
+            ("kp_enter", KeyCode::KEY_KPENTER),
+        ];
+        for (name, code) in own {
+            for state in [NumLock::On, NumLock::Off, NumLock::Unknown] {
+                assert_eq!(numpad_key_code(name, state), Some(code), "{name} {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_numpad_key_name_is_advertised_by_the_virtual_keyboard() {
+        let names: Vec<String> = super::super::accepted_key_names()
+            .into_iter()
+            .filter(|name| name.starts_with("kp"))
+            .collect();
+        assert_eq!(names.len(), 16);
+        for name in &names {
+            for state in [NumLock::On, NumLock::Off] {
+                let code = key_code(name, state)
+                    .unwrap_or_else(|| panic!("{name} should map to an evdev code"));
+                assert!(
+                    KEYBOARD_KEYS.contains(&code),
+                    "{name} maps to {code:?}, which the virtual keyboard does not advertise"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn names_that_only_look_like_numpad_keys_are_rejected() {
+        for name in ["kp", "kp10", "kp_equal", "kp_decimal", "kp_", "kpa"] {
+            assert_eq!(numpad_key_code(name, NumLock::On), None, "{name}");
+            assert!(
+                matches!(
+                    resolve_key(name, NumLock::On),
+                    Err(InputError::InvalidKey(_))
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_numpad_key_that_goes_down_comes_up_with_the_same_code() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let led = dir.path().join("input3::numlock");
+        std::fs::create_dir_all(&led).expect("led folder");
+        std::fs::write(led.join("brightness"), "1").expect("on");
+
+        let codes = KeyCodes::new(NumLockReader::new(dir.path()));
+        assert_eq!(codes.pressed("kp5").unwrap(), KeyCode::KEY_KP5);
+        std::fs::write(led.join("brightness"), "0").expect("off");
+        assert_eq!(codes.released("kp5").unwrap(), KeyCode::KEY_KP5);
+    }
+
+    #[test]
+    fn a_numpad_key_that_was_never_pressed_is_resolved_when_it_comes_up() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let led = dir.path().join("input3::numlock");
+        std::fs::create_dir_all(&led).expect("led folder");
+        std::fs::write(led.join("brightness"), "0").expect("off");
+
+        let codes = KeyCodes::new(NumLockReader::new(dir.path()));
+        assert_eq!(codes.released("kp5").unwrap(), KeyCode::KEY_5);
+        assert_eq!(codes.tapped("kp_dot").unwrap(), KeyCode::KEY_DOT);
     }
 
     #[test]

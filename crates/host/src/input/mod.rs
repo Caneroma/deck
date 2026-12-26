@@ -1,15 +1,20 @@
 //! Input event validation, dispatch, and platform input injection.
 
+mod desktop;
 mod holds;
+#[cfg(target_os = "linux")]
+mod kde;
 #[cfg(target_os = "linux")]
 mod linux;
 mod mock;
+mod numlock;
 #[cfg(windows)]
 mod windows;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+pub use desktop::{ChordDesktop, Desktop, PretendDesktop, UnsupportedDesktop, platform_desktop};
 pub use holds::{HoldTimes, Holding, KeyHold};
 #[cfg(target_os = "linux")]
 pub use linux::LinuxUinputSink;
@@ -17,7 +22,7 @@ pub use mock::{InputCall, MockInputSink};
 #[cfg(windows)]
 pub use windows::WindowsInputSink;
 
-use deck_protocol::{InputEvent, Modifier, MouseButton, input_event};
+use deck_protocol::{DesktopActionKind, InputEvent, Modifier, MouseButton, input_event};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -106,6 +111,25 @@ const NAMED_KEYS: &[&str] = &[
     "slash",
     // The key labelled Print: what it does is set on the PC.
     "print_screen",
+    // The numpad. A digit sends the number, whatever Num Lock says on Linux: the numpad key
+    // when Num Lock is on, the number above the letters otherwise. `/ * - +` and Enter are
+    // always the numpad's own keys.
+    "kp0",
+    "kp1",
+    "kp2",
+    "kp3",
+    "kp4",
+    "kp5",
+    "kp6",
+    "kp7",
+    "kp8",
+    "kp9",
+    "kp_dot",
+    "kp_divide",
+    "kp_multiply",
+    "kp_minus",
+    "kp_plus",
+    "kp_enter",
 ];
 
 /// Logical key names accepted by `KeyChord`.
@@ -151,6 +175,8 @@ pub struct InputController {
     holders: Arc<Mutex<HashMap<i32, usize>>>,
     /// The keys that are held down (`holds.rs`).
     keys: Arc<Mutex<holds::Keys>>,
+    /// What the desktop actions do on this PC. Refused until one is set (`with_desktop`).
+    desktop: Arc<dyn Desktop>,
 }
 
 impl InputController {
@@ -159,7 +185,14 @@ impl InputController {
             sink,
             holders: Arc::default(),
             keys: Arc::default(),
+            desktop: Arc::new(UnsupportedDesktop),
         }
+    }
+
+    /// The controller with `desktop` for the desktop actions.
+    pub fn with_desktop(mut self, desktop: Arc<dyn Desktop>) -> Self {
+        self.desktop = desktop;
+        self
     }
 
     /// `handle` for an event from one connection; `held` is the buttons that connection holds.
@@ -212,6 +245,16 @@ impl InputController {
         self.tap(modifiers, key)
     }
 
+    /// Presses one modifier alone and lets it go again. Used by the desktop actions.
+    pub fn press_modifier(&self, modifier: Modifier) -> Result<(), InputError> {
+        if modifier == Modifier::Unspecified {
+            return Err(InputError::InvalidKey(
+                "modifier must be specified".to_string(),
+            ));
+        }
+        self.tap_modifier(modifier)
+    }
+
     pub fn handle(&self, event: &InputEvent) -> Result<(), InputError> {
         let Some(body) = &event.body else {
             return Err(InputError::InvalidEvent(
@@ -255,6 +298,16 @@ impl InputController {
             input_event::Body::TextInput(input) => {
                 validate_text(&input.text)?;
                 self.sink.text(&input.text)
+            }
+            input_event::Body::DesktopAction(action) => {
+                let kind = DesktopActionKind::try_from(action.action)
+                    .map_err(|_| InputError::InvalidEvent("invalid desktop action".to_string()))?;
+                if kind == DesktopActionKind::Unspecified {
+                    return Err(InputError::InvalidEvent(
+                        "desktop action must be specified".to_string(),
+                    ));
+                }
+                self.desktop.perform(kind, self.clone())
             }
         }
     }
@@ -362,6 +415,15 @@ mod tests {
             "prev_track",
             "stop_media",
             "print_screen",
+            "kp0",
+            "kp5",
+            "kp9",
+            "kp_dot",
+            "kp_divide",
+            "kp_multiply",
+            "kp_minus",
+            "kp_plus",
+            "kp_enter",
         ] {
             assert!(validate_key(key), "expected {key:?} to be valid");
         }
@@ -397,6 +459,14 @@ mod tests {
             "printscreen",
             "mute ",
             "Mute",
+            "kp",
+            "kp10",
+            "KP5",
+            "kp_enter2",
+            "kp.",
+            "numpad5",
+            "kp_equal",
+            "kp_decimal",
         ] {
             assert!(!validate_key(key), "expected {key:?} to be rejected");
         }
@@ -405,7 +475,7 @@ mod tests {
     #[test]
     fn accepted_key_names_are_exactly_the_names_validate_key_accepts() {
         let names = accepted_key_names();
-        assert_eq!(names.len(), 26 + 10 + 39);
+        assert_eq!(names.len(), 26 + 10 + 55);
         for name in &names {
             assert!(validate_key(name), "expected {name:?} to be valid");
         }

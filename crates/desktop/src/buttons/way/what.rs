@@ -12,7 +12,7 @@ use super::change;
 use super::choose::{self, Taken};
 use super::find::{Found, Picture, Scope};
 use super::parts::{self, Card, Label, Pic, column_count, row, scrolled};
-use super::results::{AMBER, BLUE, CYAN, GREEN, SLATE};
+use super::results::{self, AMBER, BLUE, CYAN, GREEN, SLATE};
 use super::sheet::Step;
 use super::{Page, Tab, Way};
 use crate::buttons::programs::Programs;
@@ -269,9 +269,10 @@ pub(super) fn results(
     }
     let at = way.field.at.min(count - 1);
     let mut step = Step::Stay;
+    let here = way.here.clone();
     if enter {
         way.inside.clone_from(&shown[at].inside);
-        step = take(&shown[at]);
+        step = take_at(&shown[at], here.as_deref());
     }
     let mut inside = None;
     let painter = ui.painter().clone();
@@ -282,7 +283,7 @@ pub(super) fn results(
         .enumerate()
         .map(|(index, found)| Label {
             title: &found.title,
-            line: Some(&found.line),
+            line: Some(line_of(found, here.as_deref())),
             key: if index == at {
                 Some("Enter")
             } else {
@@ -324,7 +325,7 @@ pub(super) fn results(
                     ring,
                 ) {
                     inside = Some(found.inside.clone());
-                    step = take(found);
+                    step = take_at(found, here.as_deref());
                 }
             }
             ui.add_space(TILE_GAP);
@@ -345,6 +346,24 @@ pub(super) fn take(found: &Found) -> Step {
     match choose::took(found.clone()) {
         Taken::Here(choice, form) => Step::Take(choice, form),
         Taken::Page(page) => Step::Forward(page),
+    }
+}
+
+/// The step of taking a result while the open deck has the Music tile `here`:
+/// "Music on your deck" then leads to that tile instead of making another.
+pub(super) fn take_at(found: &Found, here: Option<&str>) -> Step {
+    match here {
+        Some(id) if found.title == results::MUSIC_TITLE => Step::Show(id.to_string()),
+        _ => take(found),
+    }
+}
+
+/// The line a result shows: "Already on this deck" for the Music tile when the open
+/// deck has one.
+fn line_of<'a>(found: &'a Found, here: Option<&str>) -> &'a str {
+    match here {
+        Some(_) if found.title == results::MUSIC_TITLE => results::ALREADY_LINE,
+        _ => &found.line,
     }
 }
 

@@ -13,6 +13,7 @@ pub mod icons;
 pub mod key;
 pub mod lines;
 pub mod list;
+pub mod media;
 pub mod motion;
 pub mod notice;
 pub mod one_of;

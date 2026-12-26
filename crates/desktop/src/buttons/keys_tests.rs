@@ -1,11 +1,11 @@
 //! What the keys of "Your Decks" do, over the row of decks and the grid.
 
-use deck_host::macros::places::Thing;
+use deck_host::macros::tiles::{Size, Tile};
 
 use super::*;
 
-/// Three decks, the first open, with five buttons in three columns:
-/// cells 0 1 2 / 3 4, Add at (1, 2) and an empty row under them.
+/// Three decks, the first open, with five buttons in four columns:
+/// cells 0 1 2 3 / 4, Add at (1, 1) and an empty row under them.
 fn board() -> Board {
     Board {
         decks: 3,
@@ -16,22 +16,26 @@ fn board() -> Board {
 }
 
 fn cells() -> Cells {
-    let five = [Thing {
-        span: 1,
-        stored: None,
-    }; 5];
-    Cells::of(&five, 3)
+    let five = [0, 1, 2, 3, 4].map(|i| Tile {
+        size: Size::new(1, 1),
+        stored: Some(if i < 4 {
+            Place::new(0, i)
+        } else {
+            Place::new(1, 0)
+        }),
+    });
+    Cells::of(&five)
 }
 
 /// A button, a two-wide wheel below it two rows down, and gaps: Add is at (0, 1).
 fn gaps() -> (Board, Cells) {
     let things = [
-        Thing {
-            span: 1,
+        Tile {
+            size: Size::new(1, 1),
             stored: Some(Place::new(0, 0)),
         },
-        Thing {
-            span: 2,
+        Tile {
+            size: Size::new(2, 1),
             stored: Some(Place::new(2, 1)),
         },
     ];
@@ -41,7 +45,7 @@ fn gaps() -> (Board, Cells) {
         undo: true,
         ..Board::default()
     };
-    (board, Cells::of(&things, 3))
+    (board, Cells::of(&things))
 }
 
 fn plain(spot: Spot, key: Key, board: Board) -> Act {
@@ -52,21 +56,21 @@ fn plain(spot: Spot, key: Key, board: Board) -> Act {
 fn arrows_go_to_the_neighbour_in_their_direction() {
     let b = board();
     assert_eq!(plain(Spot::Cell(0), Key::ArrowRight, b), Act::Cell(1));
-    assert_eq!(plain(Spot::Cell(1), Key::ArrowDown, b), Act::Cell(4));
-    assert_eq!(plain(Spot::Cell(4), Key::ArrowUp, b), Act::Cell(1));
+    assert_eq!(plain(Spot::Cell(0), Key::ArrowDown, b), Act::Cell(4));
+    assert_eq!(plain(Spot::Cell(4), Key::ArrowUp, b), Act::Cell(0));
     assert_eq!(
         plain(Spot::Cell(4), Key::ArrowRight, b),
         Act::Cell(5),
         "Add"
     );
-    assert_eq!(plain(Spot::Cell(2), Key::ArrowRight, b), Act::Nothing);
-    assert_eq!(plain(Spot::Cell(3), Key::ArrowLeft, b), Act::Menu);
+    assert_eq!(plain(Spot::Cell(3), Key::ArrowRight, b), Act::Nothing);
+    assert_eq!(plain(Spot::Cell(4), Key::ArrowLeft, b), Act::Menu);
     assert_eq!(plain(Spot::Cell(1), Key::ArrowUp, b), Act::Deck(0));
     assert_eq!(plain(Spot::Tab, Key::ArrowDown, b), Act::Cell(0));
     assert_eq!(
         plain(Spot::Cell(3), Key::ArrowDown, b),
-        Act::Free(Place::new(2, 0)),
-        "the empty row under the last one"
+        Act::Free(Place::new(1, 3)),
+        "the free place under it"
     );
     assert_eq!(
         plain(Spot::Free(Place::new(2, 0)), Key::ArrowDown, b),
@@ -92,7 +96,11 @@ fn free_places_are_gone_through_and_a_wide_button_is_one_neighbour() {
         act(Spot::Cell(1), Key::ArrowLeft),
         Act::Free(Place::new(2, 0))
     );
-    assert_eq!(act(Spot::Cell(1), Key::ArrowRight), Act::Nothing);
+    assert_eq!(
+        act(Spot::Cell(1), Key::ArrowRight),
+        Act::Free(Place::new(2, 3)),
+        "a wheel is two wide, the next place is the third from its left"
+    );
     assert_eq!(
         act(Spot::Cell(1), Key::ArrowDown),
         Act::Free(Place::new(3, 1))
@@ -104,6 +112,42 @@ fn free_places_are_gone_through_and_a_wide_button_is_one_neighbour() {
     assert_eq!(act(Spot::Free(Place::new(1, 0)), Key::Enter), Act::Nothing);
     assert_eq!(act(Spot::Free(Place::new(1, 0)), Key::Delete), Act::Nothing);
     assert_eq!(act(Spot::Free(Place::new(1, 0)), Key::N), Act::NewButton);
+}
+
+#[test]
+fn an_arrow_from_or_to_a_button_two_tiles_high_goes_past_all_of_it() {
+    let tall = [
+        Tile {
+            size: Size::new(2, 2),
+            stored: Some(Place::new(0, 0)),
+        },
+        Tile {
+            size: Size::new(1, 1),
+            stored: Some(Place::new(2, 0)),
+        },
+    ];
+    let cells = Cells::of(&tall);
+    let board = Board {
+        decks: 1,
+        buttons: 2,
+        ..Board::default()
+    };
+    let act = |spot, key| decide(spot, key, Modifiers::NONE, &board, &cells);
+    assert_eq!(
+        act(Spot::Cell(0), Key::ArrowDown),
+        Act::Cell(1),
+        "not itself"
+    );
+    assert_eq!(act(Spot::Cell(1), Key::ArrowUp), Act::Cell(0));
+    assert_eq!(
+        act(Spot::Cell(0), Key::ArrowRight),
+        Act::Cell(2),
+        "Add, the next place"
+    );
+    assert_eq!(
+        act(Spot::Cell(1), Key::ArrowDown),
+        Act::Free(Place::new(3, 0))
+    );
 }
 
 #[test]
@@ -243,7 +287,7 @@ fn an_empty_deck_has_add_and_no_deck_at_all_still_has_new_deck() {
         decks: 1,
         ..Board::default()
     };
-    let cells = Cells::of(&[], 3);
+    let cells = Cells::of(&[]);
     let act = |spot, key| decide(spot, key, Modifiers::NONE, &empty, &cells);
     assert_eq!(act(Spot::Tab, Key::ArrowDown), Act::Cell(0), "Add");
     assert_eq!(act(Spot::Tab, Key::Home), Act::Nothing);

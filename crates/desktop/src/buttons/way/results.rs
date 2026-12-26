@@ -101,12 +101,16 @@ pub(super) const COMMON_KEYS: [(&str, [&str; 2]); 6] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Make {
     Choice(Choice),
+    /// The timer tile: made as "This is your tile", where only its name is asked.
+    Timer,
     /// The volume-down key: the volume choice, set to quieter rather than louder.
     Quieter,
     /// A level: its page asks how it is used (a volume of one program asks its program first).
     Level(LevelOf),
     /// One of a few of the PC's outputs: made at once from the outputs the PC lists.
     Few,
+    /// The AI limits tile: its provider is asked first, on "Which one?", when there is more than one.
+    Limits,
 }
 
 /// The command a program is found by, as a keys button or a mic for it names it.
@@ -127,7 +131,7 @@ pub(super) struct Thing {
     pub(super) make: Make,
 }
 
-pub(super) static THINGS: [Thing; 15] = [
+pub(super) static THINGS: [Thing; 18] = [
     Thing {
         title: "Mute my mic",
         line: "The button shows if it is on",
@@ -248,6 +252,46 @@ pub(super) static THINGS: [Thing; 15] = [
         colour: BLUE,
         make: Make::Few,
     },
+    Thing {
+        title: MUSIC_TITLE,
+        line: "What is playing, with its buttons",
+        words: "music song cover player video stop",
+        picture: "music-notes",
+        colour: CYAN,
+        make: Make::Choice(Choice::Music),
+    },
+    Thing {
+        title: LIMITS_TITLE,
+        line: "How much of your limit is used",
+        words: "limit usage claude tokens opencode antigravity",
+        picture: "gauge",
+        colour: VIOLET,
+        make: Make::Limits,
+    },
+    Thing {
+        title: TIMER_TITLE,
+        line: "Runs and rings on this PC",
+        words: "timer tea alarm countdown minutes",
+        picture: "timer",
+        colour: VIOLET,
+        make: Make::Timer,
+    },
+];
+
+/// The tile of the Music tile on "Music and videos", and of the AI limits on "Control this PC".
+pub(super) const MUSIC_TITLE: &str = "Music on your deck";
+pub(super) const LIMITS_TITLE: &str = "AI limits";
+/// The title of the timer tile's card on "Control this PC".
+pub(super) const TIMER_TITLE: &str = "Timer";
+/// The line of "Music on your deck" when the open deck has one already.
+pub(super) const ALREADY_LINE: &str = "Already on this deck";
+
+/// The providers an AI limits tile can show, with the name and the words they are told by,
+/// in the order of "Which one?".
+pub(crate) const PROVIDERS: [(&str, &str, &str, &str); 3] = [
+    ("claude", "Claude", "asterisk", CORAL),
+    ("opencode", "OpenCode Go", "code", CYAN),
+    ("antigravity", "Antigravity", "planet", VIOLET),
 ];
 
 pub(super) fn program_found(index: usize, program: &Program) -> Found {
@@ -317,6 +361,39 @@ pub(super) fn thing_found(thing: &Thing) -> Found {
                 inside: None,
             };
         }
+        Make::Timer => {
+            return Found {
+                picture: Picture::Symbol(thing.picture),
+                colour: thing.colour,
+                title: thing.title.into(),
+                line: thing.line.into(),
+                lead: Lead::Form(Box::new(timer_form())),
+                inside: None,
+            };
+        }
+        // The provider is asked first when there is more than one to choose from.
+        Make::Limits => {
+            let providers = PROVIDERS.len();
+            if providers > 1 {
+                return Found {
+                    picture: Picture::Symbol(thing.picture),
+                    colour: thing.colour,
+                    title: thing.title.into(),
+                    line: thing.line.into(),
+                    lead: Lead::Page(Page::Limits),
+                    inside: None,
+                };
+            }
+            let (id, ..) = PROVIDERS[0];
+            return Found {
+                picture: Picture::Symbol(thing.picture),
+                colour: thing.colour,
+                title: thing.title.into(),
+                line: thing.line.into(),
+                lead: Lead::Form(Box::new(limits_form(id))),
+                inside: None,
+            };
+        }
         // A level's page asks how it is used; a volume of one program asks its program first.
         Make::Level(LevelOf::Program) => {
             return Found {
@@ -357,6 +434,36 @@ pub(super) fn few_form(outputs: Vec<deck_host::macros::few::FewOutput>) -> Macro
     choices::change(&mut form, &from, Choice::Few);
     form.few = Some(deck_host::macros::few::FewSpec { outputs });
     look(&mut form, few_pick::NAME, few_pick::PICTURE, BLUE);
+    form
+}
+
+/// The name of a provider whose limits a tile shows, by its id; None for any other.
+pub(crate) fn provider_name(id: Option<&str>) -> Option<&'static str> {
+    let id = id?;
+    PROVIDERS
+        .iter()
+        .find(|(provider, ..)| *provider == id)
+        .map(|(_, name, ..)| *name)
+}
+
+/// A button of the AI limits tile that shows the provider `id`, named as the tile is.
+pub(super) fn limits_form(id: &str) -> MacroForm {
+    let (mut form, from) = blank();
+    choices::change(&mut form, &from, Choice::Limits);
+    form.limits = Some(id.to_string());
+    let name = PROVIDERS
+        .iter()
+        .find(|(provider, ..)| *provider == id)
+        .map_or(LIMITS_TITLE, |(_, name, ..)| *name);
+    look(&mut form, &format!("{name} limits"), "gauge", VIOLET);
+    form
+}
+
+/// A new timer tile: "Timer" as its name, the violet of the timer and its picture.
+pub(super) fn timer_form() -> MacroForm {
+    let (mut form, from) = blank();
+    choices::change(&mut form, &from, Choice::Timer);
+    look(&mut form, "Timer", "timer", VIOLET);
     form
 }
 

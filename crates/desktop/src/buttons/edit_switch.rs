@@ -210,6 +210,7 @@ fn off_body(
             chosen: current,
             enabled: true,
             width: at.width(),
+            beside: seg::NAME_BESIDE,
         },
     );
     if let Some(index) = picked

@@ -9,6 +9,8 @@ mod icon_html;
 pub mod icons;
 pub mod keys_to;
 pub mod level;
+#[cfg(test)]
+mod music_limits_tests;
 pub mod places;
 pub mod probes;
 pub mod program_keys;
@@ -21,6 +23,9 @@ pub mod starter;
 mod state;
 mod store;
 pub mod switch;
+pub mod tiles;
+#[cfg(test)]
+mod timer_tests;
 mod writer;
 
 pub use actions::{MacroActions, SystemMacroActions};

@@ -166,6 +166,7 @@ fn classify_reading_handles_supported_units_and_ignores_junk() {
 async fn mock_service_publishes_snapshots_on_watch_channel() {
     let service =
         SystemService::start(Box::new(MockSystemSource::new()), Duration::from_millis(20));
+    let _watch = service.watcher_guard();
     assert_eq!(service.latest(), None);
 
     let mut rx = service.subscribe();
@@ -269,6 +270,7 @@ async fn service_keeps_previous_snapshot_when_source_errors() {
     };
 
     let service = SystemService::start(Box::new(source), Duration::from_millis(10));
+    let _watch = service.watcher_guard();
     let mut rx = service.subscribe();
     let first = tokio::time::timeout(Duration::from_millis(500), async {
         loop {
@@ -318,7 +320,8 @@ fn test_native_source(lhm_url: Option<String>) -> NativeSystemSource {
     #[cfg(target_os = "linux")]
     let source = source
         .with_linux_sources("/nonexistent/deck-test-hwmon", false)
-        .with_linux_net_root("/nonexistent/deck-test-net");
+        .with_linux_net_root("/nonexistent/deck-test-net")
+        .with_linux_power_root("/nonexistent/deck-test-power");
     source
 }
 
@@ -360,6 +363,32 @@ async fn native_source_includes_wake_targets_in_snapshot() {
         .expect("native sample succeeds");
 
     assert_eq!(snapshot.wake_targets, targets);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_source_reports_the_battery_of_a_laptop_in_the_snapshot() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let battery = dir.path().join("BAT0");
+    std::fs::create_dir_all(&battery).expect("battery folder");
+    std::fs::write(battery.join("type"), "Battery\n").expect("type");
+    std::fs::write(battery.join("status"), "Discharging\n").expect("status");
+    std::fs::write(battery.join("capacity"), "62\n").expect("capacity");
+    let mut source = test_native_source(None).with_linux_power_root(dir.path());
+    let snapshot = tokio::time::timeout(Duration::from_secs(3), source.sample())
+        .await
+        .expect("native sample within timeout")
+        .expect("native sample succeeds");
+
+    let reading = snapshot
+        .power
+        .and_then(|power| power.battery)
+        .expect("the laptop battery is in the snapshot");
+    assert_eq!(reading.percent, 62.0);
+    assert_eq!(
+        reading.state,
+        deck_protocol::BatteryState::Discharging as i32
+    );
 }
 
 #[tokio::test]
@@ -426,4 +455,163 @@ async fn native_source_attaches_linux_hwmon_sensors() {
     assert!(snapshot.gpu_usage_percent.is_none());
     assert!(snapshot.gpu_memory_used_bytes.is_none());
     assert!(snapshot.gpu_memory_total_bytes.is_none());
+}
+
+/// Counts the samples and the resumes of a source, in the order they happen.
+struct CountingSource {
+    inner: MockSystemSource,
+    log: Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+#[async_trait]
+impl SystemSource for CountingSource {
+    async fn sample(&mut self) -> Result<SystemSnapshot, SystemError> {
+        self.log.lock().expect("log lock").push("sample");
+        self.inner.sample().await
+    }
+
+    fn resume(&mut self) {
+        self.log.lock().expect("log lock").push("resume");
+    }
+}
+
+fn counting_service(
+    interval: Duration,
+) -> (Arc<SystemService>, Arc<std::sync::Mutex<Vec<&'static str>>>) {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let source = CountingSource {
+        inner: MockSystemSource::new(),
+        log: Arc::clone(&log),
+    };
+    (SystemService::start(Box::new(source), interval), log)
+}
+
+fn sample_count(log: &Arc<std::sync::Mutex<Vec<&'static str>>>) -> usize {
+    log.lock()
+        .expect("log lock")
+        .iter()
+        .filter(|entry| **entry == "sample")
+        .count()
+}
+
+async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn readings_wait_for_a_watcher() {
+    let (service, log) = counting_service(Duration::from_millis(5));
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(log.lock().expect("log lock").is_empty());
+    assert_eq!(service.latest(), None);
+}
+
+#[tokio::test]
+async fn a_watcher_resumes_the_source_before_the_first_sample() {
+    let (service, log) = counting_service(Duration::from_millis(5));
+    let _watch = service.watcher_guard();
+
+    wait_until("the first sample", || sample_count(&log) >= 2).await;
+    let entries = log.lock().expect("log lock").clone();
+    assert_eq!(entries[0], "resume");
+    assert_eq!(entries.iter().filter(|e| **e == "resume").count(), 1);
+    assert!(service.latest().is_some());
+}
+
+#[tokio::test]
+async fn dropping_the_last_watcher_stops_readings_and_clears_the_snapshot() {
+    let (service, log) = counting_service(Duration::from_millis(5));
+    let watch = service.watcher_guard();
+    wait_until("a snapshot", || service.latest().is_some()).await;
+
+    drop(watch);
+    wait_until("the snapshot to clear", || service.latest().is_none()).await;
+    let after_drop = sample_count(&log);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sample_count(&log), after_drop, "sampling must stop");
+    assert_eq!(service.latest(), None);
+}
+
+#[tokio::test]
+async fn readings_go_on_while_any_watcher_is_left() {
+    let (service, log) = counting_service(Duration::from_millis(5));
+    let first = service.watcher_guard();
+    let second = service.watcher_guard();
+    wait_until("a snapshot", || service.latest().is_some()).await;
+
+    drop(first);
+    let before = sample_count(&log);
+    wait_until("more samples", || sample_count(&log) > before + 3).await;
+    assert!(service.latest().is_some());
+
+    drop(second);
+    wait_until("the snapshot to clear", || service.latest().is_none()).await;
+}
+
+#[cfg(target_os = "linux")]
+fn write_test_file(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+    std::fs::write(path, text).expect("write file");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_sleeping_graphics_card_is_not_asked_and_an_awake_one_is() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let asked = dir.path().join("asked.log");
+    let tool = dir.path().join("fake-nvidia-smi");
+    write_test_file(
+        &tool,
+        &format!(
+            "#!/bin/sh\necho asked >> '{}'\necho '48, 0, 37, 6144'\n",
+            asked.display()
+        ),
+    );
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
+        .expect("make the fake tool runnable");
+
+    let pci = dir.path().join("pci");
+    let card = pci.join("0000:01:00.0");
+    write_test_file(&card.join("vendor"), "0x10de\n");
+    write_test_file(&card.join("class"), "0x030000\n");
+    write_test_file(&card.join("power/control"), "auto\n");
+    write_test_file(&card.join("power/runtime_status"), "suspended\n");
+
+    let mut source = NativeSystemSource::new(None)
+        .with_linux_sources(dir.path().join("hwmon"), true)
+        .with_linux_net_root(dir.path().join("net"))
+        .with_linux_pci_root(&pci)
+        .with_linux_nvidia_command(tool.display().to_string())
+        .with_wake_targets(Vec::new());
+
+    let snapshot = tokio::time::timeout(Duration::from_secs(3), source.sample())
+        .await
+        .expect("sample within timeout")
+        .expect("sample succeeds");
+    assert!(!asked.exists(), "a sleeping card must not start the tool");
+    assert_eq!(snapshot.gpu_usage_percent, Some(0.0));
+    assert_eq!(snapshot.gpu_memory_used_bytes, None);
+    assert!(
+        !snapshot
+            .sensors
+            .iter()
+            .any(|sensor| sensor.label == "GPU Core")
+    );
+
+    write_test_file(&card.join("power/runtime_status"), "active\n");
+    let snapshot = tokio::time::timeout(Duration::from_secs(3), source.sample())
+        .await
+        .expect("sample within timeout")
+        .expect("sample succeeds");
+    assert!(asked.exists(), "an awake card is asked");
+    assert_eq!(snapshot.gpu_usage_percent, Some(0.0));
+    let gpu = find_sensor(&snapshot.sensors, SensorKind::TemperatureC, "GPU Core");
+    assert!((gpu.value - 48.0).abs() < 1e-9);
 }

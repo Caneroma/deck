@@ -17,7 +17,9 @@ use deck_host::config::{DEFAULT_BIND, HostConfig};
 use deck_host::devices::DeviceStore;
 use deck_host::discovery::{self, Advertiser};
 use deck_host::identity::HostIdentity;
-use deck_host::input::{InputController, InputSink, MockInputSink, platform_sink};
+use deck_host::input::{
+    InputController, InputSink, MockInputSink, PretendDesktop, platform_desktop, platform_sink,
+};
 use deck_host::layout::LayoutStore;
 use deck_host::macros::starter::{STARTER_TEMPLATE, create_macros_file_if_missing};
 use deck_host::macros::{
@@ -33,6 +35,8 @@ use deck_host::power::{self, PowerBackend, RefusingPowerBackend};
 use deck_host::qr::PairingInfo;
 use deck_host::server::{DeviceAdmin, Server, ServerDeps, ensure_crypto_provider};
 use deck_host::system::{MockSystemSource, NativeSystemSource, SystemService, SystemSource};
+use deck_host::timers::ring::this_pc_sound;
+use deck_host::timers::{PcAlarm, Tell, TellSlot};
 use deck_host::usage::{UsageConfig, UsageService, UsageSettings};
 use deck_host::web::WebConfig;
 use tokio::net::TcpListener;
@@ -170,6 +174,10 @@ struct HostSlots {
     runtime: OnceLock<tokio::runtime::Handle>,
     /// Sends the PC's new name to the pairing code refresher.
     names: OnceLock<tokio::sync::mpsc::UnboundedSender<String>>,
+    /// Where a timer's message goes: the tray's, once the tray stands.
+    tell: Arc<TellSlot>,
+    /// The PC's timers, for the question at Quit.
+    timers: OnceLock<deck_host::timers::TimerService>,
 }
 
 /// Handle to the host OS thread. Dropping or stopping it signals shutdown and
@@ -242,6 +250,27 @@ impl HostRuntime {
         admin
             .remove_device(device_id)
             .map_err(|error| format!("could not update devices.json: {error}"))
+    }
+
+    /// Ends the connections of one phone, as Disconnect on the PC does; it stays paired. False when none was open.
+    pub fn disconnect_device(&self, device_id: &str) -> bool {
+        self.slots
+            .admin
+            .get()
+            .is_some_and(|admin| admin.disconnect(device_id))
+    }
+
+    /// Where the system's messages of the timers go from now on: the tray's connection.
+    pub fn tell_through(&self, tell: Arc<dyn Tell>) {
+        self.slots.tell.set(tell);
+    }
+
+    /// The timers that run now, as (name, time left). Empty until the host runs.
+    pub fn running_timers(&self) -> Vec<(String, std::time::Duration)> {
+        self.slots
+            .timers
+            .get()
+            .map_or_else(Vec::new, deck_host::timers::TimerService::running)
     }
 
     /// The ids of the phones with a live connection now. Empty until the host runs.
@@ -394,9 +423,9 @@ async fn run_host(
 
     let input = if dev {
         let sink: Arc<dyn InputSink> = Arc::new(MockInputSink::new());
-        InputController::new(sink)
+        InputController::new(sink).with_desktop(Arc::new(PretendDesktop::default()))
     } else {
-        InputController::new(platform_sink())
+        InputController::new(platform_sink()).with_desktop(platform_desktop())
     };
     let power: Arc<dyn PowerBackend> = if dev {
         Arc::new(RefusingPowerBackend)
@@ -433,6 +462,22 @@ async fn run_host(
     let keys = input.clone();
     let quitting_macros = macros.clone();
     let levels = deck_host::levels::tools_for(dev, media.clone(), input.clone());
+    // A dev host rings nothing and shows no message: its timers are the pretended ones.
+    let timers = if dev {
+        deck_host::timers::TimerService::quiet(macros.clone())
+    } else {
+        let alarm = PcAlarm::new(this_pc_sound(), slots.tell.clone());
+        deck_host::timers::TimerService::new(macros.clone(), Arc::new(alarm))
+    };
+    let _ = slots.timers.set(timers.clone());
+    let chats = deck_host::chats::ChatService::system();
+    let alerts = deck_host::alerts::service::AlertService::start(
+        macros.clone(),
+        chats.clone(),
+        deck_host::connections::store::ConnectionsStore::load(Some(
+            data_dir.join(deck_host::connections::store::FILE_NAME),
+        )),
+    );
     let deps = ServerDeps {
         identity: identity.clone(),
         devices,
@@ -446,7 +491,9 @@ async fn run_host(
         layout,
         power,
         levels,
-        chats: deck_host::chats::ChatService::system(),
+        chats: chats.clone(),
+        timers,
+        alerts,
         web: WebConfig::embedded(config.web.enabled),
     };
     let server = Server::new(deps);

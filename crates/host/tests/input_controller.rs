@@ -3,12 +3,12 @@ use std::sync::Arc;
 #[cfg(not(any(windows, target_os = "linux")))]
 use deck_host::input::platform_sink;
 use deck_host::input::{
-    InputCall, InputController, InputError, InputSink, MockInputSink, UnsupportedInputSink,
-    validate_key, validate_text,
+    Desktop, InputCall, InputController, InputError, InputSink, MockInputSink,
+    UnsupportedInputSink, validate_key, validate_text,
 };
 use deck_protocol::{
-    InputEvent, KeyChord, Modifier, MouseButton, PointerButton, PointerMove, PointerScroll,
-    TextInput, input_event,
+    DesktopAction, DesktopActionKind, InputEvent, KeyChord, Modifier, MouseButton, PointerButton,
+    PointerMove, PointerScroll, TextInput, input_event,
 };
 
 fn event(body: input_event::Body) -> InputEvent {
@@ -423,5 +423,93 @@ fn controller_with_platform_sink_returns_unsupported_after_validation() {
             text: String::new(),
         }))),
         Err(InputError::InvalidText(_))
+    ));
+}
+
+/// Records the desktop actions it is asked for, and presses nothing.
+#[derive(Default)]
+struct RecordingDesktop {
+    asked: std::sync::Mutex<Vec<DesktopActionKind>>,
+}
+
+impl Desktop for RecordingDesktop {
+    fn perform(&self, action: DesktopActionKind, _keys: InputController) -> Result<(), InputError> {
+        self.asked.lock().unwrap().push(action);
+        Ok(())
+    }
+}
+
+fn desktop_action(action: DesktopActionKind) -> InputEvent {
+    event(input_event::Body::DesktopAction(DesktopAction {
+        action: action as i32,
+    }))
+}
+
+#[test]
+fn a_desktop_action_goes_to_the_desktop_with_its_kind() {
+    let (controller, mock) = controller();
+    let desktop = Arc::new(RecordingDesktop::default());
+    let controller = controller.with_desktop(desktop.clone());
+
+    controller
+        .handle(&desktop_action(DesktopActionKind::ShowDesktop))
+        .unwrap();
+    controller
+        .handle(&desktop_action(DesktopActionKind::SwitchPrograms))
+        .unwrap();
+
+    assert_eq!(
+        *desktop.asked.lock().unwrap(),
+        [
+            DesktopActionKind::ShowDesktop,
+            DesktopActionKind::SwitchPrograms
+        ]
+    );
+    assert!(mock.calls().is_empty(), "the desktop presses its own keys");
+}
+
+#[test]
+fn an_unspecified_or_unknown_desktop_action_is_invalid() {
+    let (controller, _mock) = controller();
+    let desktop = Arc::new(RecordingDesktop::default());
+    let controller = controller.with_desktop(desktop.clone());
+
+    assert!(matches!(
+        controller.handle(&desktop_action(DesktopActionKind::Unspecified)),
+        Err(InputError::InvalidEvent(_))
+    ));
+    assert!(matches!(
+        controller.handle(&event(input_event::Body::DesktopAction(DesktopAction {
+            action: 99,
+        }))),
+        Err(InputError::InvalidEvent(_))
+    ));
+    assert!(desktop.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn without_a_desktop_an_action_is_unsupported() {
+    let (controller, mock) = controller();
+    assert!(matches!(
+        controller.handle(&desktop_action(DesktopActionKind::AllWindows)),
+        Err(InputError::Unsupported(_))
+    ));
+    assert!(mock.calls().is_empty());
+}
+
+#[test]
+fn a_modifier_is_pressed_alone_and_let_go() {
+    let (controller, mock) = controller();
+    controller.press_modifier(Modifier::Meta).unwrap();
+    assert_eq!(
+        mock.calls(),
+        [
+            InputCall::Keys(vec![Modifier::Meta as i32], None, true),
+            InputCall::Keys(vec![Modifier::Meta as i32], None, false),
+        ]
+    );
+    assert!(matches!(
+        controller.press_modifier(Modifier::Unspecified),
+        Err(InputError::InvalidKey(_))
     ));
 }

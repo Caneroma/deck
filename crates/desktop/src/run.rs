@@ -17,6 +17,7 @@ use crate::background::{
 };
 use crate::host::LaunchConfig;
 use crate::look::colors::GROUND;
+use crate::sections::Section;
 use crate::theme;
 
 /// How often the host's events are read while there is no window, and how often
@@ -57,6 +58,8 @@ pub struct Shell {
     pub(crate) waker: Waker,
     tray: Option<Tray>,
     signals: Receiver<Signal>,
+    /// Devices the icon's menu asked to disconnect, not yet ended.
+    disconnects: Vec<String>,
     watch: TrayWatch,
     /// What has been asked for and not acted on yet.
     pub(crate) calls: Calls,
@@ -76,6 +79,11 @@ impl Shell {
     }
 
     /// Whether the icon stands beside the clock now.
+    /// How the system's messages are sent through the icon, when there is one.
+    pub(crate) fn messenger(&self) -> Option<tray::Messenger> {
+        self.tray.as_ref().map(Tray::messenger)
+    }
+
     pub(crate) fn tray_ready(&self) -> bool {
         self.tray_state() == TrayState::Ready
     }
@@ -85,6 +93,11 @@ impl Shell {
             Signal::Open => self.calls.open = true,
             Signal::Quit => self.calls.quit = true,
             Signal::Available(ready) => self.watch.heard(ready, Instant::now()),
+            Signal::Devices => {
+                self.calls.open = true;
+                self.calls.devices = true;
+            }
+            Signal::Disconnect(device_id) => self.disconnects.push(device_id),
         }
     }
 
@@ -92,6 +105,11 @@ impl Shell {
         while let Ok(signal) = self.signals.try_recv() {
             self.take(signal);
         }
+    }
+
+    /// The devices the icon's menu asked to disconnect and that are not ended yet. Works with or without a window.
+    pub(crate) fn take_disconnects(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.disconnects)
     }
 
     /// Brings the window that is opening to the front, where the desktop would not.
@@ -167,6 +185,7 @@ pub fn run(launch: LaunchConfig) -> Result<(), String> {
             waker,
             tray,
             signals,
+            disconnects: Vec::new(),
             watch,
             calls: Calls::default(),
             wayland: on_wayland(),
@@ -335,6 +354,10 @@ impl DeckApp {
     fn handle_window(&mut self, ctx: &egui::Context) {
         let open = std::mem::take(&mut self.shell.calls.open);
         let quit = std::mem::take(&mut self.shell.calls.quit);
+        // The icon's "Devices ..." opens the window at Devices, without changing the section remembered for later.
+        if std::mem::take(&mut self.shell.calls.devices) {
+            self.show_section(Section::Devices);
+        }
         let (close_requested, focused, minimized) = ctx.input(|input| {
             let viewport = input.viewport();
             (
@@ -422,22 +445,72 @@ impl DeckApp {
         }
     }
 
-    /// The number of devices with a connection open, in the icon's menu.
+    /// The devices with a connection open, in the icon's menu.
     pub(crate) fn tell_tray(&self) {
         if let Some(tray) = &self.shell.tray {
-            tray.set_devices(self.connected_device_count());
+            tray.set_devices(&self.connected_devices());
         }
     }
 
-    /// Takes what the icon has said since the last look.
+    /// Takes what the icon has said since the last look, and ends the connections it asked to end.
     pub(crate) fn hear_tray(&mut self) {
         self.shell.take_signals();
+        for device_id in self.shell.take_disconnects() {
+            if let Some(host) = &self.host {
+                host.disconnect_device(&device_id);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shell with no tray and no window, the state after the window closed.
+    fn hidden_shell(signals: Receiver<Signal>) -> Shell {
+        Shell {
+            waker: Waker::default(),
+            tray: None,
+            signals,
+            disconnects: Vec::new(),
+            watch: TrayWatch::none(),
+            calls: Calls::default(),
+            wayland: false,
+            opened_at: Instant::now(),
+            to_tray: false,
+            reopening: false,
+            place: Place::default(),
+        }
+    }
+
+    #[test]
+    fn a_disconnect_from_the_icon_is_kept_while_no_window_is_open() {
+        let (sender, signals) = channel();
+        let mut shell = hidden_shell(signals);
+        sender
+            .send(Signal::Disconnect("phone-1".to_string()))
+            .expect("sent");
+        sender
+            .send(Signal::Disconnect("phone-2".to_string()))
+            .expect("sent");
+        shell.take_signals();
+        assert_eq!(shell.take_disconnects(), ["phone-1", "phone-2"]);
+        assert!(
+            shell.take_disconnects().is_empty(),
+            "each ask is taken once"
+        );
+    }
+
+    #[test]
+    fn devices_from_the_icon_open_the_window_at_devices() {
+        let (sender, signals) = channel();
+        let mut shell = hidden_shell(signals);
+        sender.send(Signal::Devices).expect("sent");
+        shell.take_signals();
+        assert!(shell.calls.open);
+        assert!(shell.calls.devices);
+    }
 
     /// What the window system says about a window with or without the keyboard.
     fn said(focused: bool) -> egui::RawInput {

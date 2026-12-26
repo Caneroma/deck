@@ -1,23 +1,34 @@
 // The Deck: the first screen. The readings, the page names and pages of buttons, the music bar under them, and how a
 // press looks while it runs; on a tablet the readings and the AI limits are a column at the right (side.js). The rules
 // are in model.js and player.js; the look comes from look/core.js.
-import { h, setText, drawIcon, retryPictures, button, deckKey, sheet, menu, seg, slider, buzz, cancelPress } from '../look/core.js';
-import { stripOf, faceOf, sideBOf } from './chats-model.js';
-import { createChatKeys, createChatSay } from './chats.js';
+import { h, setText, setWords, drawIcon, retryPictures, button, deckKey, sheet, menu, seg, slider, buzz, cancelPress } from '../look/core.js';
+import { createChatSay } from './chats.js';
+import { createRow } from './row.js';
 import { createHolding } from './holding.js';
 import { askSheet } from './ask.js';
-import { pagesOf, nearestColour, pictureFor, createRunMemory, readingsOf, gauge, LIST_WORDS, pressPlan } from './model.js';
+import { pagesOf, nearestColour, pictureFor, createRunMemory, LIST_WORDS, pressPlan } from './model.js';
 import { createStates, stateView } from './states.js';
-import { fieldFor, arrangementOf } from './grid.js';
+import { arrangementOf, sizeOf } from './grid.js';
+import { setSmallName, stateKindOf } from './small-name.js';
+import { nameLayout } from './small.js';
 import { createLevel } from './level.js';
 import { levelKind, isBlind } from './level-model.js';
-import { volumeRow, createCover, positionSlider } from './music-parts.js';
+import { createMusicTile } from './music-tile.js';
+import { tileKindOf } from './tiles-model.js';
+import { untilNextMinute } from '../pc/model.js';
+import { createBarFollow } from './bar-follow.js';
+import { createLimitsTile } from './limits-tile.js';
+import { createTimerTile } from './timer-tile.js';
+import { openTimerSheet } from './timer-sheet.js';
+import { TIMER_UP_PATTERN, createRinging, ringingOf, timerView } from './timer-model.js';
+import { volumeRow, createCover, positionSlider, paintNowPlaying } from './music-parts.js';
 import { createSide } from './side.js';
+import { SIDE_EVENT } from './side-edit.js';
 import { createDrawer } from './drawer.js';
 import { enabledPages } from '../core/layout.js';
 import { browserStorage } from '../core/persist.js';
 
-const WATCHED = ['macros', 'system', 'media', 'usage'];
+const WATCHED = ['macros', 'system', 'media', 'usage', 'timers'];
 const CLOCK_MS = 30_000;        // the numbers that are out of date turn so while one looks
 const WAVE_MS = 900;
 const TICK_MS = 250;            // the position in the tablet's music bar moves 4 times a second while it plays
@@ -68,6 +79,8 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
   const macroOf = new Map();      // macro id -> the latest macro
   const keyEls = new Map();       // macro id -> its key, made once
   const levelEls = new Map();     // macro id -> { sig, lv }: a wheel, slider or one of a few, made once per kind
+  const tileEls = new Map();      // macro id -> { kind, tile }: the Music tile, made once per kind
+  const bar = createBarFollow();  // the music bar follows the deck in view: hidden under a deck with a Music tile (deck/bar-follow.js)
   const wasState = new Map();     // macro id -> the state it was painted in, for the line for screen readers
   const hints = new Map();        // macro id -> until when its key says how to stop it
   // the keys of the buttons that are held: down with the finger
@@ -90,104 +103,44 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
   // the same when the keys are only moved about, and nothing else that is being pressed is disturbed
   const letGoHeld = () => { if (holding.ids().length > 0) letGo(); };
 
-  // ---- the strip: one side is the readings, the other the AI chats. With chats the most urgent one stands beside three
-  // readings (the Claude reading gives way to it); "+N" turns to the others, the PC button at the end of that side leads to
-  // the PC page. Without chats the strip is the readings and the AI limit, as before.
-  const rows = new Map();         // label -> { el, v, m }, made once per label
-  const readings = h('div', { class: 'well readings' });
-  const chatKeys = createChatKeys({ tap: () => onPc() });
+  // ---- the strip: the row at the top of a phone (deck/row.js). Its cells are the PC's readings, the most urgent AI chat,
+  // a running timer and the alerts, in the order and with the switches the device keeps (deck/row-model.js).
+  // what rings on this device: one registry for the tile, the row and the side column (timer-model.js)
+  const ringing = createRinging({ changed: () => paint() });
+  // the timers that ring now, by what the PC's list says: learned here once, the moment the list came
+  function ringingNow(s) {
+    const list = s.timers?.timers ?? [], at = s.timersAt ?? 0, t0 = performance.now();
+    ringing.keep(list.map((t) => t.macroId));
+    for (const t of list) ringing.seen(t.macroId, timerView(t, { receivedAt: at, nowAt: t0 }).state === 'up');
+    return ringingOf(list, ringing, { canRun: (s.scopes ?? []).includes('SCOPE_MACROS_RUN'), online: online(), receivedAt: at, nowAt: t0 });
+  }
+  const row = createRow({ root, store, kept, onPc, ringing });
   const say = createChatSay(root);
-  const leadBox = h('div', { class: 'chatnow' });
-  const chatMore = button({ label: '+0', cls: 'chatmore', tap: () => showFace(1) });
-  const chatBack = button({ icon: 'arrow-left', title: 'Readings', cls: 'chatback', tap: () => showFace(0) });
-  const chatSide = h('div', { class: 'chatside' });
-  const chatPc = button({ label: 'PC', cls: 'chatmore', tap: () => onPc() });
-  const sideA = h('div', { class: 'sside' }, readings, leadBox);
-  const sideB = h('div', { class: 'sside', hidden: true }, chatBack, chatSide, chatPc);
-  const strack = h('div', { class: 'strack' }, sideA, sideB);
-  const strip = h('div', { class: 'strip', role: 'group', 'aria-label': 'Readings and AI chats' }, strack);
-  let face = 0;                   // 0 the readings and the lead chat, 1 the other chats
-  let faces = 1;                  // how many sides there are now: two while there are other chats
-  const flip = slider(strip, strack, { pages: () => faces, at: () => face, turn: (i) => { face = i; paintStrip(lastStrip); } });
-  // the chosen side is shown; the focus moves with a key that goes out of reach
-  function showFace(i) {
-    const inside = strip.contains(document.activeElement);
-    face = i;
-    flip.go(i);
-    paintStrip(lastStrip);
-    if (inside) (i ? (chatSide.firstElementChild ?? chatPc) : leadBox.firstElementChild)?.focus({ preventScroll: true });
-  }
-  let rowsSig = '';
-  let lastStrip = null;
-  function rowFor(label) {
-    if (!rows.has(label)) {
-      const v = h('b', { class: 'v num' }), m = h('div', { class: 'meter' }, h('i'));
-      rows.set(label, { v, m, el: h('div', { class: 'rd' }, h('span', { class: 'rl soft' }, label), v, m) });
-    }
-    return rows.get(label);
-  }
-  function paintChats(shape, online) {
-    leadBox.hidden = !shape.shown;
-    sideB.hidden = !shape.shown || shape.others.length === 0;
-    if (!shape.shown) {
-      chatKeys.arrange(leadBox, []);
-      chatKeys.arrange(chatSide, []);
-      return;
-    }
-    const others = shape.others.length;
-    setText(chatMore.querySelector('.lb'), '+' + others);
-    chatMore.setAttribute('aria-label', `${others} more AI ${others === 1 ? 'chat' : 'chats'}, show them`);
-    const side = sideBOf(shape.others);
-    setText(chatPc.querySelector('.lb'), side.rest ? '+' + side.rest : 'PC');
-    chatPc.setAttribute('aria-label', side.rest ? `${side.rest} more AI chats, show all on the PC` : 'AI chats on the PC');
-    for (const b of [chatMore, chatPc, chatBack]) b.setAttribute('aria-disabled', String(!online));
-    chatKeys.arrange(leadBox, others ? [chatKeys.keyOf(shape.first), chatMore] : [chatKeys.keyOf(shape.first)]);
-    chatKeys.arrange(chatSide, [...side.keys.map((v) => chatKeys.keyOf(v)), chatPc]);
-    chatKeys.prune(new Set(shape.first ? [shape.first.id, ...shape.others.map((v) => v.id)] : []));
-    say.update([shape.first, ...shape.others]);
-  }
-  function paintStrip(s) {
+  const strip = h('div', { class: 'strip', role: 'group', 'aria-label': 'Readings, alerts, AI chats and timers' }, row.el);
+  function paintStrip(s, ringNow) {
     if (!s) return;
     const on = online();
     const views = chats ? chats.views() : [];
-    const shape = stripOf(views);
-    const next = faceOf(face, views.length);
-    if (next !== face) { face = next; flip.jump(face); }   // the list went: the readings come back at once
-    faces = views.length >= 2 ? 2 : 1;
-    const list = readingsOf(kept.system, kept.usage, enabledPages(s.layout), { pcNow: Date.now() + s.pcClockOffsetMs })
-      .filter((r) => !(shape.shown && r.ai));   // a chat takes the AI limit's place
-    const sig = list.map((r) => r.label).join();
-    if (sig !== rowsSig) {
-      rowsSig = sig;
-      readings.replaceChildren(...list.map((r) => rowFor(r.label).el));
-      if (list.length) readings.style.gridTemplateColumns = `repeat(${list.length}, minmax(0, 1fr))`;
-    }
-    for (const r of list) {
-      const row = rowFor(r.label), g = r.old ? '' : gauge(r.percent, r.ai);   // numbers out of date are grey
-      setText(row.v, r.text);
-      if (r.ai) row.el.dataset.ai = 'claude';   // the only AI reading is Claude's
-      row.el.classList.toggle('old', Boolean(r.old));
-      row.m.style.setProperty('--v', r.percent / 100);
-      row.m.classList.toggle('warn', g === 'warn');
-      row.m.classList.toggle('bad', g === 'bad');
-    }
-    readings.classList.toggle('three', shape.shown);
-    sideA.inert = face === 1;
-    sideB.inert = face === 0;
-    paintChats(shape, on);
-    strip.hidden = list.length === 0 && !shape.shown;
+    const allowed = enabledPages(s.layout);
+    const pcNow = Date.now() + s.pcClockOffsetMs;
+    row.paint(s, { pages: allowed, views, online: on, pcNow });
+    say.update(views);
+    strip.hidden = !allowed.includes('system') && !allowed.includes('usage') && views.length === 0 && !(s.alerts?.alerts ?? []).length && !ringNow.length;
     strip.classList.toggle('offline', !on);
-    lastStrip = s;
   }
 
   // ---- the tablet's side column: the same news, shown at length
-  const side = createSide({ kept, onPc });
-  function paintSide(s) {
+  const side = createSide({ root, kept, store, onPc, ringing });
+  function paintSide(s, ringNow) {
     const allowed = enabledPages(s.layout);
-    const flags = { system: allowed.includes('system'), usage: allowed.includes('usage') };
     const views = chats ? chats.views() : [];
-    side.paint({ ...flags, pcNow: Date.now() + s.pcClockOffsetMs, online: online(), chatList: views });
-    el.classList.toggle('noside', !flags.system && !flags.usage && views.length === 0);   // the keys take the whole width
+    const alerts = s.alerts?.alerts ?? [];
+    const running = (s.timers?.timers ?? []).filter((t) => t.state === 'TIMER_STATE_RUNNING' || t.state === 2);
+    const shown = side.paint({
+      system: allowed.includes('system'), usage: allowed.includes('usage'), pcNow: Date.now() + s.pcClockOffsetMs, online: online(),
+      chatList: views, alerts, timers: running, receivedAt: s.timersAt ?? 0, nowAt: performance.now(), ringList: ringNow,
+    });
+    el.classList.toggle('noside', shown.length === 0);   // the column shows nothing: the keys take the whole width
   }
 
   // ---- the pages of buttons: one panel per page name, moved by the finger
@@ -199,21 +152,14 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
   let target = 0;                 // the page in view
   let mine = savedPage();         // the open page by name: it stays open while pages come, go or move
 
-  // the rows are the same height on every page of a size (--most); the short key is used on all of them, because the
-  // normal key with a name of two lines and its state line does not fit a row
-  function measure(p) {
-    arrange(p);
-    if (!p.grid.firstElementChild?.offsetHeight) return;
-    p.grid.style.setProperty('--rows', getComputedStyle(p.grid).gridTemplateRows.split(' ').length);
-  }
+  // the tiles are squares of the same size on every page (client.css, .panel): the short key is used on all of them,
+  // because the normal key with a name of two lines and its state line does not fit a tile
   function makePanel() {
     const grid = h('div', { class: 'grid short' });
     const none = h('p', { class: 'none soft', hidden: true }, COPY.empty);
     const tray = h('div', { class: 'tray tight' }, grid, none);
     const panel = h('section', { class: 'panel' }, tray);
-    const p = { panel, tray, grid, none, macros: [], data: null, sig: null };
-    new ResizeObserver(() => measure(p)).observe(panel);
-    return p;
+    return { panel, tray, grid, none, macros: [], data: null, sig: null };
   }
   function panelFor(name) {
     if (!panels.has(name)) panels.set(name, makePanel());
@@ -238,46 +184,89 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     }
     return entry.lv;
   }
-  // a wheel or slider takes two places of the row it is in, one of a few its parts
-  function placeLevels(p) {
-    const cols = getComputedStyle(p.grid).gridTemplateColumns.split(' ').length || 1;
-    // the rows of 84 px (a phone, a phone on its side) have a tighter head than the taller rows of a tablet
-    const low = parseFloat(getComputedStyle(p.grid).getPropertyValue('--most')) <= 90;
-    for (const child of p.grid.children) {
-      const lv = [...levelEls.values()].find(({ lv: x }) => x.el === child)?.lv;
-      if (lv) { lv.place(cols); lv.el.classList.toggle('row84', low); }
+  // the timer tile's tap: the list opens while the PC lets this device run buttons; an up timer is stopped at once
+  const timerTap = (id, state) => {
+    if (!canRun()) return;
+    if (state === 'up') store.stopTimer(id);
+    else openTimerSheet({ root, store, macroId: id });
+  };
+  const canRun = () => (store.getState().scopes ?? []).includes('SCOPE_MACROS_RUN');
+  // the Music tile, the AI limits tile and the timer tile: made once per macro, and made again when the PC makes it another kind
+  function tileFor(m) {
+    const kind = tileKindOf(m);
+    let entry = tileEls.get(m.id);
+    if (!entry || entry.kind !== kind) {
+      entry?.tile?.halt?.();
+      const tile = kind === 'limits' ? createLimitsTile()
+        : kind === 'timer' ? createTimerTile({ onTap: timerTap, onUp: () => buzz(TIMER_UP_PATTERN), ringing })
+        : createMusicTile({ store, player, online, repaint: () => paint() });
+      entry = { kind, tile };
+      tileEls.set(m.id, entry);
     }
+    return entry.tile;
   }
-  const elementOf = (m) => (levelKind(m) ? levelFor(m).el : keyFor(m.id));
-  // The keys in the order they are read, and where the PC put them when the page was arranged for this window.
-  // Only the keys of a page's list are put in its grid again, and only when that list changes.
+  const elementOf = (m) => (levelKind(m) ? levelFor(m).el : tileKindOf(m) ? tileFor(m).el : keyFor(m.id));
+  // A 1x1 key's name is put on its lines, and its state is kept or left out (deck/small.js decides; deck/small-name.js
+  // measures). That is worked out only when the name, the kind of state (not its time) or the size of the tiles changes
+  // (sizeGen counts the changes of size): a paint that changes nothing reads no layout.
+  let sizeGen = 0;
+  // whether what stands in the tile's face fits it: the picture, the name and the state each at their own height (a flex
+  // column shrinks them, so their natural heights are read, not the box's)
+  function naturalFits(key) {
+    const cap = key.querySelector('.cap'), cs = getComputedStyle(cap);
+    const room = cap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    let need = 0;
+    for (const part of cap.children) {
+      const ps = getComputedStyle(part);
+      if (ps.display === 'none' || ps.position === 'absolute') continue;
+      need += Math.max(part.offsetHeight, part.scrollHeight) + (parseFloat(ps.marginTop) || 0) + (parseFloat(ps.marginBottom) || 0);
+    }
+    return need <= room + 0.5;
+  }
+  function fitName(key) {
+    const nm = key.querySelector('.nm');
+    const kind = stateKindOf(key);
+    const sig = `${nm.dataset.words}\n${kind}\n${sizeGen}`;
+    if (key.dataset.fit === sig) return;
+    if (!nm.clientWidth) return;   // not shown: measured when it is
+    key.dataset.fit = sig;
+    const name = nm.dataset.words;
+    key.classList.remove('tight');
+    if (key.dataset.size !== '1x1') { delete nm.dataset.words; setWords(nm, name); return; }   // a wider key keeps its words
+    const tile = key.offsetWidth;
+    let layout = nameLayout({ tile, state: kind, fits: true });
+    if (tile >= 100) {
+      // a tablet's tile: two lines and the state, if they fit in the tile; else one line of name
+      setSmallName(key, 2);
+      layout = nameLayout({ tile, state: kind, fits: naturalFits(key) });
+    }
+    setSmallName(key, layout.lines);
+    key.classList.toggle('tight', tile < 100 && !layout.state);   // a phone's lamp says On or Off; the line under the name is left out
+  }
+  function fitAll() { sizeGen += 1; for (const key of keyEls.values()) fitName(key); }
+  // The buttons in the order they are read (row by row when the PC arranged the page), each at its place and its size
+  // (deck/grid.js). A page's buttons are put in its grid again only when their list, places or sizes change.
   function arrange(p) {
-    const shown = arrangementOf(p.macros, fieldFor(window.innerWidth, window.innerHeight));
-    const sig = shown.macros.map((m) => `${m.id} ${levelKind(m) ?? ''}`).join('\n');
+    const shown = arrangementOf(p.macros);
+    const sig = shown.macros.map((m) => `${m.id} ${levelKind(m) ?? tileKindOf(m) ?? ''} ${JSON.stringify([m.place, m.wide, m.high])}`).join('\n');
     if (p.sig !== sig) {
       p.sig = sig;
       letGoHeld();   // a key that is moved under a finger no longer hears it lift
       p.grid.replaceChildren(...shown.macros.map((m, n) => { const key = elementOf(m); key.style.setProperty('--n', n); return key; }));
     }
-    p.grid.classList.toggle('arranged', shown.places !== null);
-    p.grid.style.setProperty('--columns', shown.columns ?? '');
     for (const m of shown.macros) {
-      const el = elementOf(m), at = shown.places?.get(m.id);
-      el.style.gridRow = at ? String(at.row + 1) : '';
-      if (!levelKind(m)) el.style.gridColumn = '';
-    }
-    placeLevels(p);
-    for (const m of shown.macros) {
-      const el = elementOf(m), at = shown.places?.get(m.id);
-      if (at) el.style.gridColumn = `${at.column + 1} / ${levelKind(m) ? el.style.gridColumn : 'span 1'}`;
+      const el = elementOf(m), at = shown.places?.get(m.id), size = sizeOf(m);
+      el.dataset.size = `${size.wide}x${size.high}`;
+      el.style.gridColumn = at ? `${at.column + 1} / span ${size.wide}` : `span ${size.wide}`;
+      el.style.gridRow = at ? `${at.row + 1} / span ${size.high}` : `span ${size.high}`;
     }
   }
   function fill(p, macros) {
     p.macros = macros;
-    const data = JSON.stringify(macros.map((m) => [m.id, levelKind(m), m.choices?.length, m.phonePlace, m.tabletPlace]));
+    const data = JSON.stringify(macros.map((m) => [m.id, levelKind(m), tileKindOf(m), m.choices?.length, m.place, m.wide, m.high]));
     if (p.data === data) return;
     p.data = data;
-    measure(p);
+    arrange(p);
   }
   function setPanels() {
     pageList.forEach((page, i) => {
@@ -311,6 +300,7 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
       fill(p, page.macros);
     }
     namesAll.forEach((n) => { n.hidden = pages.length < 2 || !showing; });
+    bar.set(pageList, target);
     paintNames();
   }
 
@@ -361,7 +351,7 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     pages: () => pageList.length, at: () => target,
     turn: (i) => openPage(i),
     moving: (i) => namesAll.forEach((n) => n.place(i)),
-    hold: (on) => { namesAll.forEach((n) => n.classList.toggle('dragging', on)); if (!on) paintNames(); },
+    hold: (on) => { namesAll.forEach((n) => n.classList.toggle('dragging', on)); if (!on) { paintNames(); bar.settle(target); paint(); } },
   });
 
   const el = h('section', { class: 'page p-deck', hidden: true }, strip, namesSeg, pager, side.el);
@@ -459,21 +449,14 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
   new ResizeObserver(() => { if (showing) paintPos(); }).observe(dpos);
   function paintDock() {
     const v = player.view(), on = online();
-    dock.hidden = !(showing && v.shown);
+    dock.hidden = !(showing && v.shown) || bar.hidden;
     el.classList.toggle('nodock', dock.hidden);
     dock.classList.toggle('offline', !on);
     drawer.playing({ playing: v.playing, online: on });
     // what is shut away cannot be reached; the pictures are asked for only while the bar is open
     for (const part of barRows) part.inert = !on || !drawer.isOpen();
-    setText(ttl, v.title);
-    setText(artist, v.artist);
-    if (drawer.isOpen()) cover.set({ artworkId: v.artworkId, icon: v.icon });
-    // a button that cannot be pressed lies flat, like the keys of a PC that is away
-    for (const [b, can] of [[dPrev, v.can.previous], [dPlay, v.can.play], [dNext, v.can.next]]) b.setAttribute('aria-disabled', String(!can));
-    drawIcon(dPlay.querySelector('.ic'), v.playing ? 'pause' : 'play');
-    dPlay.classList.toggle('lit', v.playing);
-    dPlay.dataset.c = v.playing ? 'cyan' : 'slate';
-    dPlay.setAttribute('aria-label', v.playing ? 'Pause' : 'Play');
+    // the words, the picture and the buttons are the same paint as the Music tile's (deck/music-parts.js)
+    paintNowPlaying(v, { ttl, artist, cover, showCover: drawer.isOpen(), prev: dPrev, play: dPlay, next: dNext });
     vol.update();
     paintPos();
   }
@@ -484,6 +467,7 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     if (say && key.say) setText(say, `${key.name}, ${key.say}`);
   }
   function paint() {
+    const ringNow = ringingNow(store.getState());   // learned even when the Deck is not shown: the 30 seconds start with the list
     if (!showing) return;
     const now = Date.now(), on = online(), s = store.getState();
     if (on !== lastOnline) {
@@ -501,14 +485,29 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     for (const id of holding.ids()) if (!macroOf.get(id)?.holdsKeys) { holding.up(id); keyEls.get(id)?.letGo?.(); }
     for (const id of [...keyEls.keys()]) if (!macroOf.has(id)) { keyEls.delete(id); wasState.delete(id); hints.delete(id); }
     for (const [id, { lv }] of [...levelEls]) if (!macroOf.has(id)) { lv.stop(); levelEls.delete(id); }
+    for (const [id, { tile }] of [...tileEls]) if (!macroOf.has(id)) { tile.halt?.(); tileEls.delete(id); }
+    let limitsTick = null;   // ms until the PC's clock shows a new minute, when a limits tile shows a time
     const stateOf = new Map((s.macros?.states ?? []).map((st) => [st.macroId, st]));
     for (const page of shown) for (const m of page.macros) {
       if (levelKind(m)) { levelFor(m).update(m, stateOf.get(m.id), { online: on }); continue; }
+      if (tileKindOf(m) === 'music') { tileFor(m).paint(page.name === pageList[target]?.name); continue; }
+      if (tileKindOf(m) === 'timer') {
+        const entry = (s.timers?.timers ?? []).find((t) => t.macroId === m.id);
+        tileFor(m).paint({ macroId: m.id, entry, receivedAt: s.timersAt ?? 0, nowAt: performance.now(), online: on, canRun: canRun(), seen: page.name === pageList[target]?.name });
+        continue;
+      }
+      if (tileKindOf(m) === 'limits') {
+        const pcNow = now + s.pcClockOffsetMs;
+        tileFor(m).paint({ provider: m.limitsOf, usage: kept.usage, pcNow, allowed: enabledPages(s.layout).includes('usage'), label: m.label });
+        limitsTick = untilNextMinute(pcNow);
+        continue;
+      }
       const key = keyFor(m.id), look = { ...memory.look(m.id, now), failedAtMs: memory.failedAt(m.id) };
       let view = viewOf(m, look, on, states.of(m.id, now), now + s.pcClockOffsetMs);
       if (on && (hints.get(m.id) ?? 0) > now && memory.going(m.id)) view = { ...view, word: HINT, time: '', say: HINT };
       else hints.delete(m.id);
       key.update(view);
+      fitName(key);
       const was = wasState.get(m.id);
       if (was !== view.state) {
         wasState.set(m.id, view.state);
@@ -517,17 +516,17 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
         else if (m.isSwitch && view.word && (was === 'on' || was === 'off')) announce({ ...view, say: view.word });
       }
     }
-    paintStrip(s);
-    paintSide(s);
+    paintStrip(s, ringNow);
+    paintSide(s, ringNow);
     paintDock();
-    schedule(now);
+    schedule(now, limitsTick);
   }
   // one timer, for the next change the memory knows of; nothing ticks otherwise
-  function schedule(now) {
+  function schedule(now, limitsTick = null) {
     clearTimeout(timer);
     timer = null;
     // a chat's shown time changes by the minute: the page wakes for it, so "Just now" turns into "1 min" on its own
-    const waits = [memory.next(now), states.next(now), chats?.nextChangeMs() ?? null, ...[...hints.values()].map((until) => Math.max(1, until - now))].filter((ms) => ms !== null);
+    const waits = [memory.next(now), states.next(now), chats?.nextChangeMs() ?? null, row.nextMs(), side.nextMs(), limitsTick, ...[...hints.values()].map((until) => Math.max(1, until - now))].filter((ms) => ms !== null);
     if (waits.length) timer = setTimeout(paint, Math.min(...waits));
   }
   function wave() {
@@ -578,6 +577,8 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     globalThis.document?.[how]('freeze', letGo);
     for (const type of AWAY_EVENTS) globalThis[how]?.(type, letGo);
     globalThis[how]?.('resize', letLevelsGo);   // a turn of the device: a finger on a wheel lets go, nothing stays stuck
+    globalThis[how]?.('resize', fitAll);        // a turn changes the size of a tile: its name is measured again
+    globalThis[how]?.(SIDE_EVENT, paint);       // the right side changed (Settings or its own sheet): the keys take the room it leaves
   }
 
   setTimeout(() => { first = false; if (lastOnline) wave(); paint(); }, FIRST_FLAT_MS);
@@ -592,6 +593,7 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     chats?.use('deck', true);
     unsubscribe = store.subscribe(onStore);
     clock = setInterval(() => paint(), CLOCK_MS);
+    globalThis.requestAnimationFrame?.(fitAll);   // shown now: the names are measured once the page is laid out
     for (const stream of WATCHED) store.watch(stream);
     listen(true);
     onStore();
@@ -608,6 +610,7 @@ export function createDeck({ root, store, kept, player, chats, onPc = () => {} }
     for (const stream of WATCHED) store.unwatch(stream);
     chats?.use('deck', false);
     for (const { lv } of levelEls.values()) lv.stop();
+    for (const { tile } of tileEls.values()) tile.halt?.();
     memory.rest();
     states.stale();
     vol.halt();   // a roll that is still on ends here: the Music page shows the same number

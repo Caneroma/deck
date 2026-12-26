@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { statsOf, limitsOf, powerOf, powerOutcome, resetTime, agoText, ageOf, startedAgain, aiService, limitLines } from '../../public/js/pc/model.js';
+import { statsOf, limitsOf, powerOf, powerOutcome, resetTime, agoText, ageOf, startedAgain, aiService, limitLines, roundLocal, untilText, untilShortText, untilNextMinute, limitRowWords } from '../../public/js/pc/model.js';
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const weekday = (ms) => WEEKDAYS[new Date(ms).getDay()];
 
 const GiB = 1024 ** 3;
 const NOW = 1_000_000_000_000;
@@ -87,6 +90,40 @@ test('long figures lose their decimal, so that a real PC stays on one line', () 
   const disk = (used, total) => byLabel(statsOf(system({ disks: [{ mount: '/', usedBytes: used, totalBytes: total }] }))).Disk;
   assert.deepEqual([disk(1.6e12, 3.9e12).big, disk(1.6e12, 3.9e12).small], ['1.6', 'of 3.9 TB']);
   assert.deepEqual([disk(101.4e12, 125.6e12).big, disk(101.4e12, 125.6e12).small], ['101', 'of 126 TB']);
+});
+
+test('the time until a reset is one set of words: "48 min", "1 h 48 min", "2 days", "now"', () => {
+  assert.equal(untilText(30_000), 'now');
+  assert.equal(untilText(48 * MIN), '48 min');
+  assert.equal(untilText(108 * MIN), '1 h 48 min');
+  assert.equal(untilText(2 * HOUR), '2 h');
+  assert.equal(untilText(DAY), '1 day');
+  assert.equal(untilText(2 * DAY + 5 * HOUR), '2 days');
+  assert.equal(untilShortText(108 * MIN), '1 h 48', 'a narrow phone drops the word min after the hours');
+  assert.equal(untilShortText(2 * HOUR), '2 h');
+  assert.equal(untilShortText(48 * MIN), '48 min');
+  assert.equal(untilShortText(2 * DAY), '2 days');
+});
+
+test('a tablet line says the period at the left and at the right "resets in" the time, or "runs out" when that comes first; old numbers have no time', () => {
+  assert.deepEqual(limitRowWords({ period: '5 hours', until: '1 h 48 min', runs: '', old: false }), { period: '5 hours', time: 'resets in 1 h 48 min' });
+  assert.deepEqual(limitRowWords({ period: 'This week', until: '2 days', runs: 'runs out Friday 16:00', old: false }), { period: 'This week', time: 'runs out Friday 16:00' });
+  assert.deepEqual(limitRowWords({ period: '5 hours', until: '1 h', runs: '', old: true }), { period: '5 hours', time: '' });
+  assert.deepEqual(limitRowWords({ period: '5 hours', until: '', runs: '', old: false }), { period: '5 hours', time: '' }, 'no reset time: the place is empty');
+  const usage = { providers: [{ id: 'claude', displayName: 'Claude', state: 'USAGE_STATE_OK', updatedAtMs: AT, groups: [{ windows: [windowOf('WINDOW_KIND_FIVE_HOUR', 90, AT + HOURS(4))] }] }] };
+  const [line] = limitLines(limitsOf(usage, AT));
+  assert.equal(line.runs, 'runs out in about 10 min', 'the line carries what it runs out at, for the tablet column');
+});
+
+test('the tile takes its step from the PC clock: the next minute, from any moment', () => {
+  assert.equal(untilNextMinute(10 * MIN + 20_000), 40_000);
+  assert.equal(untilNextMinute(10 * MIN), MIN);
+});
+
+test('each limit row carries its time until the reset on the PC clock; none without a reset time or when it has started again', () => {
+  assert.equal(rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 40, AT + HOURS(1) + 48 * MIN)).until, '1 h 48 min');
+  assert.equal(rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 40, 0)).until, '');
+  assert.equal(rowOf(windowOf('WINDOW_KIND_WEEKLY', 40, AT - MIN), AT - HOURS(2), AT).until, '', 'started again');
 });
 
 test('reset times: minutes, hours, days, and now', () => {
@@ -226,7 +263,7 @@ test('reset passed: a window that started again since its numbers were taken sho
     { label: 'This week', usedPercent: 71, resetsAtMs: fetched + 2 * DAY, status: 'WINDOW_STATUS_OK' },
   ] }] }] };
   const [p] = limitsOf(usage, fetched);
-  assert.deepEqual(p.rows[0], { key: 'g0w0', name: '5 hours', percent: 0, used: '–', reset: 'Has started again since', started: true });
+  assert.deepEqual(p.rows[0], { key: 'g0w0', name: '5 hours', group: '', period: '5 hours', percent: 0, used: '–', reset: 'Has started again since', until: '', untilShort: '', started: true, ahead: null });
   assert.equal(p.rows[1].used, '71% used', 'the other window keeps its numbers');
   assert.equal(p.ago, null, 'the numbers are only two minutes old');
 });
@@ -286,4 +323,139 @@ test('a column line is marked old with its numbers, and a window that started ag
   assert.equal(line.old, true);
   assert.equal(line.used, '–');
   assert.equal(line.percent, 0);
+});
+
+// ---- looking ahead. Times are local, made with the Date constructor, so the words come out the same in any time zone.
+const AT = new Date(2027, 0, 20, 10, 0).getTime();        // a Wednesday, 10:00
+const HOURS = (h) => h * HOUR;
+const LABEL_OF = { WINDOW_KIND_FIVE_HOUR: '5-hour', WINDOW_KIND_WEEKLY: 'Weekly', WINDOW_KIND_MONTHLY: 'Monthly', WINDOW_KIND_OTHER: 'Other' };
+const windowOf = (kind, percent, resetsAtMs, extra = {}) => ({ id: kind, label: LABEL_OF[kind], kind, usedPercent: percent, resetsAtMs, status: 'WINDOW_STATUS_OK', ...extra });
+const providerOf = (window, takenMs = AT) => ({ id: 'claude', displayName: 'Claude', state: 'USAGE_STATE_OK', updatedAtMs: takenMs, groups: [{ label: 'Usage', windows: [window] }] });
+const rowOf = (window, takenMs = AT, now = AT) => limitsOf(usage([providerOf(window, takenMs)]), now)[0].rows[0];
+// a window of `periodMs` in which `elapsedMs` has gone, so its reset is that much later than the period's end
+const resetAfter = (periodMs, elapsedMs) => AT + periodMs - elapsedMs;
+
+test('ahead: five hours that last: the period is 5 h, and "Enough until it resets in ..." says so', () => {
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 43, AT + 108 * MIN));
+  assert.equal(row.reset, 'Enough until it resets in 1 h 48 min');
+  assert.equal(row.ahead.runsOut, false);
+  assert.equal(row.ahead.side, null);
+});
+
+test('ahead: a limit that runs out before its reset says when, and the reset time comes after it', () => {
+  // 5 h period with 2 h gone and 3 h to go: 80% used runs out 30 min from now
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 80, AT + HOURS(3)));
+  assert.equal(row.reset, 'Runs out in about 30 min. Resets in 3 h');
+  assert.equal(row.ahead.runsOut, true);
+});
+
+test('ahead: under an hour the time is in minutes, rounded to ten, at least ten: "Runs out in about 10 min. Resets in 59 min"', () => {
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 97, AT + 59 * MIN));
+  assert.equal(row.reset, 'Nearly used up. Runs out in about 10 min. Resets in 59 min', 'at 97 percent "Nearly used up." comes first');
+});
+
+test('ahead: under an hour at less than 90 percent: "Runs out in about 40 min. Resets in 59 min"', () => {
+  // 5 h period, 241 min gone: 85% used runs out 0.15 / 0.85 of 241 min from now, 42.5 min
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 85, AT + 59 * MIN));
+  assert.equal(row.reset, 'Runs out in about 40 min. Resets in 59 min');
+});
+
+test('ahead: from 90 percent "Nearly used up." stays in front of the forecast', () => {
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 92, AT + 59 * MIN));
+  assert.equal(row.reset, 'Nearly used up. Runs out in about 20 min. Resets in 59 min');
+});
+
+test('ahead: later the same day the clock time is said, rounded to ten minutes under a day', () => {
+  // weekly period: 16 h 16 min gone and 80% used: 4 h 4 min more, so it runs out at 14:04, said as 14:00
+  const elapsed = HOURS(16) + 16 * MIN;
+  const resetsAt = resetAfter(7 * DAY, elapsed);
+  const row = rowOf(windowOf('WINDOW_KIND_WEEKLY', 80, resetsAt));
+  assert.equal(row.reset, `Runs out about 14:00. Resets on ${weekday(resetsAt)}`);
+  assert.equal(row.ahead.side, 'runs out 14:00');
+});
+
+test('ahead: on another day the weekday comes first, rounded to the hour from a day on', () => {
+  // 71% used and 36 h to go: the use runs out at Thursday 22:00 (36 h from 10:00), the reset comes after
+  const elapsed = HOURS(36) * 0.71 / 0.29;
+  const resetsAt = resetAfter(7 * DAY, elapsed);
+  const at = AT + HOURS(36);
+  const d = new Date(at);
+  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const row = rowOf(windowOf('WINDOW_KIND_WEEKLY', 71, resetsAt));
+  assert.equal(row.reset, `Runs out about ${weekday(at)} ${clock}. Resets on ${weekday(resetsAt)}`);
+  assert.equal(row.ahead.side, `runs out ${weekday(at)} ${clock}`);
+});
+
+test('ahead: a weekly window that lasts says so until its reset', () => {
+  const elapsed = HOURS(24);   // a day of the week gone, 10% used: it lasts well past the reset
+  const row = rowOf(windowOf('WINDOW_KIND_WEEKLY', 10, resetAfter(7 * DAY, elapsed)));
+  assert.equal(row.reset, 'Enough until it resets in 6 days');
+});
+
+test('ahead: a monthly window is a month long, the days between its reset and the same day a month before', () => {
+  // reset on 1 February: January is 31 days, and 10 days of it are still to come, 40% used: it lasts
+  const resetsAt = new Date(2027, 1, 1).getTime();
+  const row = rowOf(windowOf('WINDOW_KIND_MONTHLY', 40, resetsAt), AT, AT);
+  assert.equal(row.reset, `Enough until it resets in ${Math.floor((resetsAt - AT) / DAY)} days`);
+});
+
+test('ahead: a monthly window uses the days of February, which is shorter than March', () => {
+  // reset on 1 March: February has 28 days, 19 of them gone. At 80% used the use runs out after 0.25 of those 19 days (4 d 18 h)
+  const resetsAt = new Date(2027, 2, 1).getTime();
+  const now = new Date(2027, 1, 20).getTime();
+  const row = rowOf(windowOf('WINDOW_KIND_MONTHLY', 80, resetsAt), now, now);
+  const at = new Date(roundLocal(now + 0.25 * (19 * DAY), HOUR));
+  const clock = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  assert.equal(row.reset, `Runs out about ${weekday(at.getTime())} ${clock}. Resets on ${weekday(resetsAt)}`);
+});
+
+test('ahead: the half-hour zones round to their own hour, not to the UTC one', () => {
+  const elapsed = HOURS(36) * 0.71 / 0.29;
+  const row = rowOf(windowOf('WINDOW_KIND_WEEKLY', 71, resetAfter(7 * DAY, elapsed)));
+  const at = new Date(AT + HOURS(36));
+  assert.equal(at.getMinutes(), 0, 'the words say the hour the local clock shows');
+  assert.match(row.reset, new RegExp(`Runs out about ${weekday(at.getTime())} ${String(at.getHours()).padStart(2, '0')}:00\\.`));
+});
+
+test('ahead: no forecast when the numbers are out of date: the reset time stands', () => {
+  const window = windowOf('WINDOW_KIND_FIVE_HOUR', 80, AT + HOURS(3));
+  const row = rowOf(window, AT - 20 * MIN, AT);
+  assert.equal(row.reset, 'Resets in 3 h');
+  assert.equal(row.ahead, null);
+});
+
+test('ahead: no forecast before 5 percent of the period is gone', () => {
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 80, AT + HOURS(4) + 48 * MIN));   // 12 min gone: 4 %
+  assert.equal(row.reset, 'Resets in 4 h 48 min');
+  assert.equal(row.ahead, null);
+});
+
+test('ahead: no forecast below 1 percent used', () => {
+  const row = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 0.5, AT + HOURS(3)));
+  assert.equal(row.reset, 'Resets in 3 h');
+  assert.equal(row.ahead, null);
+});
+
+test('ahead: no forecast at the limit, with no reset time, or for a kind with no period', () => {
+  const atLimit = rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 100, AT + HOURS(3), { status: 'WINDOW_STATUS_LIMIT_REACHED' }));
+  assert.equal(atLimit.reset, 'Used up. Resets in 3 h');
+  assert.equal(atLimit.ahead, null);
+  assert.equal(rowOf(windowOf('WINDOW_KIND_FIVE_HOUR', 80, 0)).ahead, null, 'no reset time');
+  const other = rowOf(windowOf('WINDOW_KIND_OTHER', 80, AT + HOURS(3)));
+  assert.equal(other.ahead, null, 'a kind with no period');
+  assert.equal(other.reset, 'Resets in 3 h');
+});
+
+test('ahead: the tablet column adds "runs out" only to a limit that runs out', () => {
+  const runs = { ...providerOf(windowOf('WINDOW_KIND_FIVE_HOUR', 80, AT + HOURS(3))), id: 'claude', name: 'Claude' };
+  const lasts = { ...providerOf(windowOf('WINDOW_KIND_WEEKLY', 10, resetAfter(7 * DAY, HOURS(24)))), id: 'opencode', displayName: 'OpenCode' };
+  const lines = limitLines(limitsOf(usage([runs, lasts]), AT));
+  assert.equal(lines[0].ahead, '5 hours, runs out in about 30 min', 'the period, then what runs out');
+  assert.equal(lines[1].ahead, null);
+  assert.equal(lines[1].used, '10% used', 'the others keep their use');
+});
+
+test('ahead: lines do not change for a limit that is not forecast', () => {
+  const lines = limitLines(limitsOf(usage([providerOf(windowOf('WINDOW_KIND_FIVE_HOUR', 43, AT + 108 * MIN))]), AT));
+  assert.equal(lines[0].ahead, null);
 });

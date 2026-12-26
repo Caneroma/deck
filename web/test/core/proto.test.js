@@ -267,3 +267,22 @@ test("the committed schema is up to date with deck.proto", (t) => {
   }
   assert.equal(result.status, 0, result.stderr || "proto-schema.js is stale");
 });
+
+test("the power readings of a PC with a battery decode with their words and numbers", () => {
+  const system = decode("Envelope", loadFixture("event-system-power")).event.system;
+  assert.equal(system.power.processorWatts, 14.5);
+  assert.equal("graphicsWatts" in system.power, false);
+  assert.equal(system.power.graphicsAsleep, true);
+  assert.equal(system.power.battery.percent, 62);
+  assert.equal(system.power.battery.state, "BATTERY_STATE_DISCHARGING");
+  assert.equal(system.power.battery.watts, 18.25);
+  assert.equal(system.power.battery.secondsLeft, 4800);
+  assert.equal(system.power.battery.healthPercent, 88);
+  assert.equal(bytesToHex(encode("Envelope", decode("Envelope", loadFixture("event-system-power")))),
+    bytesToHex(loadFixture("event-system-power")));
+});
+
+test("a snapshot from an earlier host has no power field at all", () => {
+  const system = decode("Envelope", loadFixture("event-system")).event.system;
+  assert.equal("power" in system, false);
+});

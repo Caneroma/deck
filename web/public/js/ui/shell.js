@@ -18,9 +18,15 @@ import { createMusic } from '../music/music.js';
 import { createTouch } from '../touch/touch.js';
 import { createPc } from '../pc/pc.js';
 import { createSettings } from '../settings/settings.js';
+import { createKeepAwake } from '../settings/keep-awake.js';
 import { h, drawIcon, press, button, buzz } from '../look/core.js';
 import { createChats } from '../deck/chats-watch.js';
+import { createAlertFeed } from '../core/alerts.js';
 import { TABS, tabFromHash, hashFor, tabShown } from './frame.js';
+import { createClock } from './clock.js';
+import { createCalm, createCalmChoice } from './calm.js';
+import { createFresh, quietNow, watchHands } from '../core/fresh.js';
+import { createTall } from './tall.js';
 
 export function mountShell({ root, store, homeScreen, win = globalThis.window, doc = globalThis.document }) {
   root.classList.add('new');
@@ -33,7 +39,7 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
   const joinHost = h('div', { class: 'join-host', hidden: true });
   const join = createJoin({ store });
   joinHost.append(join.el);
-  const away = createAway({ onAgain: () => { win.location.hash = CONNECT_HASH; } });
+  const away = createAway({ onAgain: () => { win.location.hash = CONNECT_HASH; }, onConnect: () => store.connect() });
 
   // the last news the PC sent, given to the Deck and the Music page, so that going between them never flashes empty
   const kept = createKept(store);
@@ -41,6 +47,8 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
   const player = createPlayer({ store, media: () => kept.media ?? null, mediaAt: () => kept.mediaAt, mediaEnd: () => kept.mediaEnd });
   // the AI chats: watched only while the Deck or the PC page is on screen, and a change to asking or done vibrates then
   const chats = createChats({ store, kept, vibrate: buzz });
+  // the PC's alerts: watched while the page is seen, on every page (core/alerts.js)
+  createAlertFeed({ store }).start();
   // the PC page is where every chat stands in full; it is the way on from the strip, when the PC tab is shown
   const goPc = () => { if (tabShown('pc', lastAllowed)) win.location.hash = hashFor('pc'); };
   const deck = createDeck({ root, store, kept, player, chats, onPc: goPc });
@@ -51,9 +59,12 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
   const linkDot = h('i', { class: 'dot' }), linkText = h('span');
   // opened after this tap is over, so the tap's own clicks do not land on the sheet that opens under them
   const gear = button({ icon: 'gear-six', square: true, title: 'Settings', tap: () => setTimeout(openSettings, 0), cls: 'gear-top' });
+  // the device's time, left of Settings (at the right end where the Settings button is not in the header); it is kept only while the page is on show
+  const timeNode = h('time', { class: 'now', role: 'none' });
+  const clock = createClock({ node: timeNode, doc });
   // the tablet's Settings sits at the foot of the rail, and the header shows the page names (the Deck's second row)
   const gearRail = button({ icon: 'gear-six', square: true, title: 'Settings', tap: () => setTimeout(openSettings, 0), cls: 'gear-rail' });
-  const top = h('header', { class: 'top' }, h('div', { class: 'who' }, hostName, h('p', { class: 'link soft' }, linkDot, linkText)), deck.names2, gear);
+  const top = h('header', { class: 'top' }, h('div', { class: 'who' }, hostName, h('p', { class: 'link soft' }, linkDot, linkText)), deck.names2, timeNode, gear);
 
   let activeTab = 'deck';
   const tabEls = TABS.map((tab) => {
@@ -84,11 +95,27 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
       };
     },
   };
+  // the screen stays on while the PC is connected; the switch is in Settings (the first row)
+  const keepAwake = createKeepAwake({ doc, nav: win.navigator });
+  // the calm clock: after five minutes without a touch the page is covered by a dim clock. While it covers, the pages behind
+  // take their streams off; the song and the chats stay watched by the clock itself. Waking shows the tab again.
+  const calmChoice = createCalmChoice();
+  const calm = createCalm({
+    root,
+    store,
+    chats,
+    player,
+    choice: calmChoice,
+    onCover: () => { deck.hide(); music.hide(); touch.hide(); pc.hide(); },
+    onWake: () => { if (!onJoin) showTab(activeTab); },
+  });
   const settings = createSettings({
     root,
     store,
     fullscreen: fullscreenControl,
     homeScreen,
+    keepAwake,
+    calm: calmChoice,
     onClose: () => { if (win.location.hash === '#/settings') win.location.hash = routeHash(''); },
   });
 
@@ -99,6 +126,8 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
   function enterJoin() {
     if (onJoin) return;
     onJoin = true;
+    clock.stop();
+    calm.stop();   // the connect page is never covered
     deck.hide();
     music.hide();
     touch.hide();
@@ -127,10 +156,13 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
   let lostAt = null, awayTimer = null, awayOn = false;
   function paintAway(state) {
     const hasPc = Boolean(state.deviceId), ready = state.connection === 'ready', now = Date.now();
+    // Disconnect on the PC shows the box at once: nothing will connect until "Connect again"
+    const disconnected = state.connectWord === 'disconnected';
     if (!hasPc || ready) lostAt = null;
     else if (lostAt === null) lostAt = now;
-    const due = awayShown({ hasPc, ready, lostAt, now });
+    const due = disconnected || awayShown({ hasPc, ready, lostAt, now });
     const on = due && !onJoin;
+    away.setDisconnected(disconnected);
     if (on !== awayOn) {
       awayOn = on;
       away.el.hidden = !on;
@@ -201,6 +233,8 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
       return;
     }
     leaveJoin();
+    clock.start();
+    calm.start();
     lastAllowed = pagesFromLayout(state.layout);
     if (hash.startsWith('#pair=')) return;
     if (hash === '#/settings') {
@@ -221,7 +255,9 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
     root.classList.toggle('is-pairing', !paired);
     const online = state.connection === 'ready';
     setTextIfChanged(hostName, (state.hostName ?? '').trim() || copy.header.unnamedPc);
-    setTextIfChanged(linkText, online ? copy.header.connected : copy.header.looking);
+    // the PC ended this device's connection: nothing looks for it until "Connect again", so the line does not say it does
+    const word = online ? copy.header.connected : state.connectWord === 'disconnected' ? copy.header.disconnected : copy.header.looking;
+    setTextIfChanged(linkText, word);
     linkDot.classList.toggle('off', !online);
     return { paired, ids: paired ? pagesFromLayout(state.layout) : [] };
   }
@@ -231,6 +267,7 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
 
   function onStoreChange() {
     const state = store.getState();
+    keepAwake.connected(state.connection === 'ready' && Boolean(state.deviceId));
     const chrome = renderChrome(state);
     // a link being connected is in the history, so that Back can end it (see onPop)
     // pushed only when the address is not that page yet, so that one Back press leaves a page with a code pasted there
@@ -266,6 +303,23 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
   win.addEventListener('hashchange', route);
   win.addEventListener('popstate', onPop);
   store.subscribe(onStoreChange);
+  // a page of an older build than the PC's loads again at a quiet moment (core/fresh.js); read when it opens and each
+  // time the connection comes back. A failed read changes nothing.
+  const hands = watchHands(win, doc);
+  const fresh = createFresh({
+    read: () => fetch('version.json', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error('version'); return r.json(); }),
+    reload: () => win.location.reload(),
+    quiet: () => quietNow({ doc, store, hands }),
+  });
+  let wasReady = false;
+  store.subscribe(() => {
+    const ready = store.getState().connection === 'ready';
+    if (ready && !wasReady) fresh.connected();
+    wasReady = ready;
+  });
+  fresh.start();
+  // an iPhone from the Home Screen whose page is one status bar too short asks for the whole screen (ui/tall.js), once
+  createTall({ win, doc }).start();
   onStoreChange();
   fullscreen.refresh();
   return {
@@ -273,6 +327,8 @@ export function mountShell({ root, store, homeScreen, win = globalThis.window, d
       win.removeEventListener?.('hashchange', route);
       win.removeEventListener?.('popstate', onPop);
       clearTimeout(awayTimer);
+      clock.destroy();
+      calm.destroy();
       chats.destroy();
       deck.hide();
       music.hide();

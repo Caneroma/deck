@@ -204,3 +204,18 @@ url = "https://example.com/docs"
 #   { name = "alsa_output.example-speakers", label = "Speakers", icon = ":speaker-high" },
 #   { name = "bluez_output.example-headset", label = "Headset", icon = ":headphones" },
 # ]
+
+# The tiles that only show. The Music tile is 4 by 2 and shows the music the PC
+# plays, with its buttons. The AI limits tile is 2 by 1 and shows one provider's
+# periods: `limits` is `claude`, `opencode` or `antigravity`. Neither takes a
+# command or a press.
+# [[macros]]
+# id = "now_playing"
+# label = "Music"
+# kind = "music"
+
+# [[macros]]
+# id = "claude_limits"
+# label = "Claude limits"
+# kind = "limits"
+# limits = "claude"

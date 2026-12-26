@@ -413,7 +413,10 @@ mod tests {
     #[test]
     fn the_row_of_a_check_says_the_newest_then_checking_then_up_to_date() {
         let idle = row(&UpdateModel::new(), &appimage(), true, CURRENT);
-        assert_eq!(idle.line, "Version 0.2.0 alpha is the newest");
+        assert_eq!(
+            idle.line,
+            format!("Version {} is the newest", read(CURRENT))
+        );
         assert_eq!(idle.steps, [check_now(true)]);
         assert!(!idle.danger);
 
@@ -454,7 +457,7 @@ mod tests {
         let view = row(&model(Status::Available), &appimage(), true, CURRENT);
         assert_eq!(
             view.line,
-            "Version 0.3.0 alpha is here. You have 0.2.0 alpha."
+            format!("Version 0.3.0 alpha is here. You have {}.", read(CURRENT))
         );
         assert_eq!(
             view.steps,
@@ -767,7 +770,7 @@ mod tests {
     #[test]
     fn above_quit_stands_the_version_with_a_check_until_one_was_made() {
         let view = above_quit(Status::Idle);
-        assert_eq!(view.line, "Version 0.2.0 alpha");
+        assert_eq!(view.line, format!("Version {}", read(CURRENT)));
         assert_eq!(view.steps, [check_for_updates(true)]);
     }
 
@@ -778,7 +781,10 @@ mod tests {
         assert_eq!(checking.steps, [check_for_updates(false)]);
 
         let newest = above_quit(Status::UpToDate);
-        assert_eq!(newest.line, "Version 0.2.0 alpha is the newest");
+        assert_eq!(
+            newest.line,
+            format!("Version {} is the newest", read(CURRENT))
+        );
         assert_eq!(newest.steps, [check_for_updates(true)]);
 
         let failed = above_quit(Status::CheckFailed);
@@ -833,13 +839,15 @@ mod tests {
             .iter()
             .map(|model| menu(model, &appimage(), true, CURRENT).line)
             .collect();
+        let version = format!("Version {}", read(CURRENT));
+        let newest = format!("{version} is the newest");
         assert_eq!(
             lines,
             [
-                "Version 0.2.0 alpha",
-                "Version 0.2.0 alpha",
+                version.as_str(),
+                version.as_str(),
                 "Checking",
-                "Version 0.2.0 alpha is the newest",
+                newest.as_str(),
                 "Could not check",
                 "Version 0.3.0 alpha is here",
                 "Loading version 0.3.0 alpha",

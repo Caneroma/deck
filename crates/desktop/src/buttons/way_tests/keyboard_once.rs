@@ -1,5 +1,6 @@
 //! The keyboard once through everything: six buttons of six kinds are made, one
 //! is changed, the deck is sorted and one button is deleted, with no mouse.
+//! Four tiles in a row.
 
 use super::*;
 
@@ -44,9 +45,11 @@ fn six_buttons_of_six_kinds_are_made_changed_sorted_and_one_deleted_with_the_key
         screen.shown()
     );
 
-    // Home takes the first button, the arrow down goes to the lock below it.
+    // Home takes the first button; three arrows to the right reach the lock, the fourth of the first row.
     screen.press(Key::Home);
-    screen.press(Key::ArrowDown);
+    for _ in 0..3 {
+        screen.press(Key::ArrowRight);
+    }
     assert_eq!(screen.chosen(), Some("lock"), "the lock is chosen");
 
     // Enter lands in the name field; Change is the control before it, one Shift + Tab back.
